@@ -23,7 +23,7 @@ STATUS_API = "/api/payroll/getPayrollGenerationRequests"
 POLL_INTERVAL = 5
 MAX_WAIT_SECONDS = 3600
 
-PAYMENT_CYCLES = [1, 2, 3, 4]
+PAYMENT_CYCLES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 SUPPORT_TYPE = "ALL"
 IS_COMBINED = True
 

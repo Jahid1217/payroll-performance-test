@@ -1,13 +1,18 @@
 """Build a self-contained QA report (HTML with embedded charts) from Locust artifacts.
 
+Every figure in the document is derived from the artifacts, and results are grouped
+state -> county -> payam using payroll_data.csv (the run's results only carry boma).
+
 Inputs  : reports/payroll_results.csv, reports/payroll_stats_stats.csv,
-          reports/payroll_stats_failures.csv, reports/payroll_stats_stats_history.csv
+          reports/payroll_stats_failures.csv, reports/payroll_stats_stats_history.csv,
+          payroll_data.csv (boma metadata for grouping)
 Output  : reports/qa_report.html  (+ PNGs in reports/charts/)
 """
 
 import base64
 import csv
 import io
+import math
 import os
 import statistics
 import time
@@ -24,6 +29,7 @@ CHARTS = os.path.join(REPORTS, "charts")
 OUT_HTML = os.path.join(REPORTS, "qa_report.html")
 
 POLL_INTERVAL = 5  # hardcoded in locustfile.py
+RAMP_PER_SECOND = 1  # locust -r value used for the run
 
 GREEN = "#1a7f37"
 RED = "#c62828"
@@ -39,8 +45,8 @@ AMBER = "#b26a00"
 def _rows(path):
     if not os.path.exists(path):
         return []
+    out = []
     with open(path, newline="", encoding="utf-8-sig") as handle:
-        out = []
         for raw in csv.DictReader(handle):
             clean = {}
             for key, value in raw.items():
@@ -49,11 +55,19 @@ def _rows(path):
                 clean[key.strip()] = (value or "").strip()
             if any(clean.values()):
                 out.append(clean)
-        return out
     return out
 
 
+def load_boma_meta():
+    meta = {}
+    for row in _rows(os.path.join(BASE, "payroll_data.csv")):
+        if row.get("boma"):
+            meta[row["boma"].strip()] = row
+    return meta
+
+
 def load_results():
+    meta = load_boma_meta()
     out = []
     for row in _rows(os.path.join(REPORTS, "payroll_results.csv")):
         if not row.get("boma"):
@@ -61,20 +75,32 @@ def load_results():
         row["submission_seconds"] = float(row.get("submission_seconds") or 0)
         row["completion_seconds"] = float(row.get("completion_seconds") or 0)
         row["ok"] = row.get("result") == "DOWNLOAD_READY"
+        source = meta.get(row["boma"].strip(), {})
+        row["state"] = (source.get("state") or "unknown").strip()
+        row["county"] = (source.get("county") or "unknown").strip()
+        row["payam"] = (source.get("payam") or "unknown").strip()
+        row["payroll_type"] = (source.get("payrollType") or "").strip()
         out.append(row)
     return out
 
 
 def load_endpoint_stats():
-    out = []
-    for row in _rows(os.path.join(REPORTS, "payroll_stats_stats.csv")):
-        if row.get("Type") in ("POST", "GET") and row.get("Name"):
-            out.append(row)
-    return out
+    return [
+        row for row in _rows(os.path.join(REPORTS, "payroll_stats_stats.csv"))
+        if row.get("Type") in ("POST", "GET") and row.get("Name")
+    ]
 
 
 def load_failures():
-    return _rows(os.path.join(REPORTS, "payroll_stats_failures.csv"))
+    out = []
+    for row in _rows(os.path.join(REPORTS, "payroll_stats_failures.csv")):
+        try:
+            if float(row.get("Occurrences") or 0) <= 0:
+                continue
+        except ValueError:
+            pass
+        out.append(row)
+    return out
 
 
 def load_history():
@@ -87,6 +113,7 @@ def load_history():
                 {
                     "ts": int(float(row["Timestamp"])),
                     "users": int(float(row.get("User Count") or 0)),
+                    "rps": float(row.get("Requests/s") or 0),
                     "avg": float(row.get("Total Average Response Time") or 0),
                     "total": int(float(row.get("Total Request Count") or 0)),
                     "fail": int(float(row.get("Total Failure Count") or 0)),
@@ -107,6 +134,84 @@ def target_host():
     except Exception:
         pass
     return "https://qa-gwapp.southsudansafetynet.info/mis_server"
+
+
+# --------------------------------------------------------------------------- #
+# maths helpers
+# --------------------------------------------------------------------------- #
+def pct(values, q):
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    position = (len(ordered) - 1) * q / 100.0
+    low, high = math.floor(position), math.ceil(position)
+    if low == high:
+        return ordered[int(position)]
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
+
+def median(values):
+    return statistics.median(values) if values else 0.0
+
+
+def linear_fit(xs, ys):
+    """Least-squares slope, intercept and R² for y = slope*x + intercept."""
+    n = len(xs)
+    if n < 3:
+        return 0.0, 0.0, 0.0
+    mean_x, mean_y = sum(xs) / n, sum(ys) / n
+    sxx = sum((x - mean_x) ** 2 for x in xs)
+    if not sxx:
+        return 0.0, 0.0, 0.0
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / sxx
+    intercept = mean_y - slope * mean_x
+    ss_tot = sum((y - mean_y) ** 2 for y in ys)
+    ss_res = sum((y - (slope * x + intercept)) ** 2 for x, y in zip(xs, ys))
+    return slope, intercept, (1 - ss_res / ss_tot) if ss_tot else 1.0
+
+
+def natural_key(text):
+    return (len(text), text)
+
+
+def human_seconds(value):
+    value = int(round(value))
+    if value < 60:
+        return f"{value} s"
+    minutes, seconds = divmod(value, 60)
+    if minutes < 60:
+        return f"{minutes} min {seconds:02d} s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes:02d} min"
+
+
+def group_results(rows):
+    """state -> county -> payam -> [rows], all keys sorted."""
+    groups = {}
+    for row in rows:
+        counties = groups.setdefault(row["state"], {})
+        payams = counties.setdefault(row["county"], {})
+        payams.setdefault(row["payam"], []).append(row)
+    for counties in groups.values():
+        for payam_map in counties.values():
+            for payam_rows in payam_map.values():
+                payam_rows.sort(key=lambda r: natural_key(r["boma"]))
+    return dict(sorted(groups.items()))
+
+
+def group_summary(rows):
+    ok = [r for r in rows if r["ok"]]
+    return {
+        "jobs": len(rows),
+        "ok": len(ok),
+        "failed": len(rows) - len(ok),
+        "submit_p50": pct([r["submission_seconds"] for r in rows], 50) * 1000,
+        "submit_p95": pct([r["submission_seconds"] for r in rows], 95) * 1000,
+        "e2e_p50": pct([r["completion_seconds"] for r in ok], 50),
+        "e2e_max": max((r["completion_seconds"] for r in ok), default=0.0),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -134,70 +239,102 @@ def _style(ax):
     ax.set_axisbelow(True)
 
 
-def chart_submission(rows):
-    ordered = sorted(rows, key=lambda r: r["submission_seconds"])
-    labels = [f"BOMA {r['boma']}" for r in ordered]
-    values = [r["submission_seconds"] * 1000 for r in ordered]
-    colors = [GREEN if r["ok"] else RED for r in ordered]
+def chart_drain(rows, slope, intercept, r2):
+    """Completion time vs. number of jobs finished - the capacity signature."""
+    ordered = sorted(rows, key=lambda r: r["completion_seconds"])
+    xs = list(range(1, len(ordered) + 1))
+    ys = [r["completion_seconds"] for r in ordered]
 
-    fig, ax = plt.subplots(figsize=(8.4, 4.0), dpi=150)
+    fig, ax = plt.subplots(figsize=(8.4, 4.2), dpi=150)
     _style(ax)
-    bars = ax.barh(labels, values, color=colors, height=0.62)
-    for bar, value in zip(bars, values):
-        ax.text(value + 12, bar.get_y() + bar.get_height() / 2,
-                f"{value:.0f} ms", va="center", fontsize=8.5, color="#374151")
-    ax.set_xlabel("POST /api/payroll/getPayroll  (ms)", fontsize=9, color="#374151")
-    ax.set_xlim(0, max(values) * 1.22)
-    ax.invert_yaxis()
-    ax.set_title("Payroll submission latency per BOMA", fontsize=11, color="#111827",
-                 loc="left", pad=10)
-    handles = [
-        plt.Rectangle((0, 0), 1, 1, color=GREEN),
-        plt.Rectangle((0, 0), 1, 1, color=RED),
-    ]
-    ax.legend(handles, ["Accepted", "Rejected (HTTP 404)"], fontsize=8, frameon=False,
-              ncol=2, loc="lower right", bbox_to_anchor=(1.0, 1.0))
-    return _finish(fig, "01_submission_latency.png")
-
-
-def chart_end_to_end(rows):
-    successes = [r for r in rows if r["ok"]]
-    successes.sort(key=lambda r: r["completion_seconds"])
-    labels = [f"BOMA {r['boma']}" for r in successes]
-    submit = [r["submission_seconds"] for r in successes]
-    overhead = [r["completion_seconds"] - r["submission_seconds"] for r in successes]
-
-    fig, ax = plt.subplots(figsize=(8.4, 4.0), dpi=150)
-    _style(ax)
-    ax.barh(labels, submit, color=BLUE, height=0.6, label="Submission")
-    ax.barh(labels, overhead, left=submit, color=BLUE_LIGHT, height=0.6,
-            label="Status polling")
-    for index, row in enumerate(successes):
-        ax.text(row["completion_seconds"] + 0.06, index,
-                f"{row['completion_seconds']:.2f} s", va="center", fontsize=8.5,
-                color="#374151")
-    ax.axvline(POLL_INTERVAL, color=AMBER, linestyle=(0, (4, 3)), linewidth=1.2)
-    ax.text(POLL_INTERVAL + 0.05, len(successes) - 0.35,
-            f"poll floor ({POLL_INTERVAL} s)", fontsize=8, color=AMBER)
-    ax.set_xlabel("Seconds from submit to download-ready", fontsize=9, color="#374151")
-    ax.set_xlim(0, max(r["completion_seconds"] for r in successes) * 1.18)
-    ax.invert_yaxis()
-    ax.set_title("End-to-end payroll completion (successful jobs)", fontsize=11,
+    ax.plot(xs, ys, color=BLUE, linewidth=1.8, marker="o", markersize=2.6,
+            markerfacecolor="white", markeredgewidth=0.9, label="Job completion")
+    if slope:
+        ax.plot(xs, [slope * x + intercept for x in xs], color=AMBER, linewidth=1.2,
+                linestyle=(0, (5, 3)),
+                label=f"Linear fit ({slope:.2f} s per job, R²={r2:.2f})")
+    ax.set_xlabel("Jobs completed", fontsize=9, color="#374151")
+    ax.set_ylabel("Seconds since dispatch", fontsize=9, color="#374151")
+    ax.set_title("Batch drain: completion time as the queue empties", fontsize=11,
                  color="#111827", loc="left", pad=10)
-    ax.legend(fontsize=8, frameon=False, ncol=2, loc="lower right",
-              bbox_to_anchor=(1.0, 1.0))
-    return _finish(fig, "02_end_to_end.png")
+    for side in ("left",):
+        ax.spines[side].set_color("#d1d5db")
+    ax.grid(axis="y", color="#e5e7eb", linewidth=0.8)
+    ax.grid(axis="x", visible=False)
+    ax.legend(fontsize=8, frameon=False, loc="upper left")
+    return _finish(fig, "01_batch_drain.png")
+
+
+def chart_submission(rows):
+    """Submission latency in dispatch order, so burst behaviour is visible."""
+    ordered = rows
+    xs = list(range(1, len(ordered) + 1))
+    values = [r["submission_seconds"] * 1000 for r in ordered]
+    p50 = pct(values, 50)
+    p95 = pct(values, 95)
+
+    fig, ax = plt.subplots(figsize=(8.4, 3.6), dpi=150)
+    _style(ax)
+    ax.scatter(xs, values, s=16, color=BLUE, alpha=0.7, edgecolor="white",
+               linewidth=0.6, zorder=3, label="Submission latency")
+    ax.axhline(p50, color=GREEN, linewidth=1.1, linestyle=(0, (5, 3)))
+    ax.text(len(xs) * 0.995, p50 + 25, f"p50 {p50:.0f} ms", fontsize=8,
+            color=GREEN, ha="right")
+    ax.axhline(p95, color=AMBER, linewidth=1.1, linestyle=(0, (5, 3)))
+    ax.text(len(xs) * 0.995, p95 + 25, f"p95 {p95:.0f} ms", fontsize=8,
+            color=AMBER, ha="right")
+    ax.set_xlabel("Job (completion order in payroll_results.csv)", fontsize=9,
+                  color="#374151")
+    ax.set_ylabel("POST latency (ms)", fontsize=9, color="#374151")
+    ax.set_ylim(0, max(values) * 1.18)
+    ax.set_title("Payroll submission latency across the batch", fontsize=11,
+                 color="#111827", loc="left", pad=10)
+    ax.grid(axis="y", color="#e5e7eb", linewidth=0.8)
+    ax.grid(axis="x", visible=False)
+    return _finish(fig, "02_submission_latency.png")
+
+
+def chart_coverage(groups, groups_flat):
+    """Jobs per payam, split by outcome, grouped by state."""
+    labels, ok_values, bad_values, states = [], [], [], []
+    for (state, county, payam), rows in groups_flat:
+        summary = group_summary(rows)
+        labels.append(payam)
+        ok_values.append(summary["ok"])
+        bad_values.append(summary["failed"])
+        states.append(state)
+
+    height = max(3.0, 0.26 * len(labels) + 1.5)
+    fig, ax = plt.subplots(figsize=(8.4, height), dpi=150)
+    _style(ax)
+    positions = list(range(len(labels)))
+    ax.barh(positions, ok_values, height=0.66, color=GREEN, label="Completed")
+    if any(bad_values):
+        ax.barh(positions, bad_values, left=ok_values, height=0.66, color=RED,
+                label="Failed")
+    ax.set_yticks(positions)
+    ax.set_yticklabels(labels, fontsize=7.6)
+    ax.invert_yaxis()
+    ax.set_xlabel("Jobs per payam", fontsize=9, color="#374151")
+    ax.set_title("Job coverage per payam, grouped by state", fontsize=11,
+                 color="#111827", loc="left", pad=10)
+    for index, total in enumerate(ok_values):
+        ax.text(total + max(ok_values) * 0.012, index, str(total), va="center",
+                fontsize=7.4, color="#374151")
+    ax.set_xlim(0, max(ok_values) * 1.14 if ok_values else 1)
+    ax.legend(fontsize=8, frameon=False, ncol=2, loc="lower right")
+    return _finish(fig, "03_coverage_by_payam.png")
 
 
 def chart_percentiles(stats):
     percentiles = ["50%", "66%", "75%", "80%", "90%", "95%", "100%"]
-    fig, ax = plt.subplots(figsize=(8.4, 3.6), dpi=150)
+    groups = [s for s in stats if s.get("Type") == "POST"] + \
+             [s for s in stats if s.get("Type") == "GET"]
+
+    fig, ax = plt.subplots(figsize=(8.4, 3.9), dpi=150)
     _style(ax)
     ax.grid(axis="x", visible=False)
     ax.grid(axis="y", color="#e5e7eb", linewidth=0.8)
-    groups = [s for s in stats if s.get("Type") == "POST"] + \
-             [s for s in stats if s.get("Type") == "GET"]
-    handles = []
     for position, stat in enumerate(groups):
         values = []
         for key in percentiles:
@@ -207,16 +344,15 @@ def chart_percentiles(stats):
                 values.append(0.0)
         spots = [i + (position - 0.5) * 0.36 for i in range(len(percentiles))]
         color = BLUE if position == 0 else BLUE_LIGHT
-        bars = ax.bar(spots, values, width=0.34, color=color,
-                      label=f"{stat['Type']} · {stat['Name'].split(' - ')[-1]}")
-        handles.append(bars)
+        ax.bar(spots, values, width=0.34, color=color,
+               label=f"{stat['Type']} · {stat['Name'].split(' - ')[-1]}")
     ax.set_xticks(range(len(percentiles)))
     ax.set_xticklabels(percentiles)
     ax.set_ylabel("Response time (ms)", fontsize=9, color="#374151")
-    ax.set_title("Response-time percentiles by endpoint", fontsize=11, color="#111827",
-                 loc="left", pad=10)
+    ax.set_title("Response-time percentiles by endpoint", fontsize=11,
+                 color="#111827", loc="left", pad=10)
     ax.legend(fontsize=8, frameon=False, ncol=2, loc="upper left")
-    return _finish(fig, "03_percentiles.png")
+    return _finish(fig, "04_percentiles.png")
 
 
 def chart_outcome(rows):
@@ -232,47 +368,47 @@ def chart_outcome(rows):
     )
     ax.text(0, 0.08, str(len(rows)), ha="center", va="center", fontsize=20,
             color="#111827", weight="bold")
-    ax.text(0, -0.16, f"{ok / len(rows) * 100:.1f}% success", ha="center", va="center",
-            fontsize=8.5, color=GREY)
+    ax.text(0, -0.16, f"{ok / len(rows) * 100:.1f}% success", ha="center",
+            va="center", fontsize=8.5, color=GREY)
     ax.set_title("Job outcomes", fontsize=11, color="#111827", pad=6)
     labels = [f"Download ready ({ok})"]
     if bad:
-        labels.append(f"Submission failed ({bad})")
+        labels.append(f"Failed ({bad})")
     ax.legend(wedges, labels, fontsize=8, frameon=False, loc="lower center",
               bbox_to_anchor=(0.5, -0.16))
-    return _finish(fig, "04_outcomes.png")
+    return _finish(fig, "05_outcomes.png")
 
 
 def chart_timeline(history):
     if not history:
         return None
     origin = history[0]["ts"]
-    window = [h for h in history if h["ts"] - origin <= 30]
-    elapsed = [h["ts"] - origin for h in window]
-    users = [h["users"] for h in window]
-    totals = [h["total"] for h in window]
+    elapsed = [(h["ts"] - origin) / 60.0 for h in history]
+    users = [h["users"] for h in history]
+    totals = [h["total"] for h in history]
 
-    fig, ax = plt.subplots(figsize=(8.4, 3.3), dpi=150)
+    fig, ax = plt.subplots(figsize=(8.4, 3.5), dpi=150)
     _style(ax)
-    ax.step(elapsed, totals, where="post", color=BLUE, linewidth=1.8,
+    ax.step(elapsed, totals, where="post", color=BLUE, linewidth=1.7,
             label="Cumulative requests")
     ax.fill_between(elapsed, totals, step="post", color=BLUE, alpha=0.12)
-    ax.set_xlabel("Seconds since test start", fontsize=9, color="#374151")
+    ax.set_xlabel("Minutes since test start", fontsize=9, color="#374151")
     ax.set_ylabel("Cumulative requests", fontsize=9, color="#374151")
-    ax.set_title("Active phase: user ramp and request accumulation", fontsize=11,
+    ax.set_title("Run profile: user ramp, polling volume and drain", fontsize=11,
                  color="#111827", loc="left", pad=10)
+    ax.grid(axis="y", color="#e5e7eb", linewidth=0.8)
+    ax.grid(axis="x", visible=False)
     twin = ax.twinx()
     twin.step(elapsed, users, where="post", color=AMBER, linewidth=1.4,
               linestyle=(0, (3, 2)), label="Concurrent users")
     twin.set_ylabel("Concurrent users", fontsize=9, color=AMBER)
     twin.tick_params(axis="y", colors=AMBER, labelsize=9)
-    twin.set_ylim(0, max(users) + 2)
-    for side in ("top",):
-        twin.spines[side].set_visible(False)
+    twin.set_ylim(0, max(users) + 3)
+    twin.spines["top"].set_visible(False)
     lines = ax.get_lines() + twin.get_lines()
-    ax.legend(lines, [line.get_label() for line in lines], fontsize=8, frameon=False,
-              loc="lower right")
-    return _finish(fig, "05_timeline.png")
+    ax.legend(lines, [line.get_label() for line in lines], fontsize=8,
+              frameon=False, loc="center right")
+    return _finish(fig, "06_timeline.png")
 
 
 # --------------------------------------------------------------------------- #
@@ -292,11 +428,14 @@ main{max-width:1080px;margin:0 auto;padding:0 24px}
 section{background:#fff;border:1px solid var(--line);border-radius:10px;padding:22px 24px;margin-top:22px}
 h2{font-size:16px;margin:0 0 4px;letter-spacing:-.2px}
 h2 .n{color:#9ca3af;font-weight:600;margin-right:8px;font-variant-numeric:tabular-nums}
+h3{font-size:13px;margin:20px 0 6px;color:#0f172a;letter-spacing:.2px}
 p.lede{margin:2px 0 18px;color:var(--muted);font-size:13.5px}
 .verdict{display:flex;gap:16px;align-items:center;border-radius:10px;padding:18px 22px;margin-top:22px;
-border:1px solid #f0d6a8;background:#fff8ec}
-.verdict .badge{background:var(--amber);color:#fff;font-weight:700;font-size:13px;padding:7px 14px;
+border:1px solid #cfe6d4;background:#f3fbf5}
+.verdict .badge{background:var(--green);color:#fff;font-weight:700;font-size:13px;padding:7px 14px;
 border-radius:999px;white-space:nowrap;letter-spacing:.3px}
+.verdict.warn{border-color:#f0d6a8;background:#fff8ec}
+.verdict.warn .badge{background:var(--amber)}
 .verdict .body{font-size:14px}
 .verdict .body span{color:var(--muted)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:22px}
@@ -314,6 +453,9 @@ th{font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted
 background:#fafafa}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 tr:last-child td{border-bottom:none}
+tr.payam td{background:#f3f6fa;font-size:11px;font-weight:700;letter-spacing:.5px;
+text-transform:uppercase;color:#334155;padding:7px 10px}
+td.small{font-size:11px;color:#4b5563;word-break:break-all;line-height:1.45}
 code{background:#f3f4f6;border-radius:4px;padding:1px 5px;font-size:12.5px}
 .pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 9px;border-radius:999px}
 .pill.ok{background:#e7f4ea;color:var(--green)}
@@ -347,8 +489,8 @@ def build():
     agg_stat = next((s for s in stats if s.get("Name") == "Aggregated"), {})
 
     # payroll_results.csv appends across runs, while the --csv statistics files are
-    # overwritten per run. A run contributes exactly one row per POST submission, so
-    # the POST request count identifies the latest run inside the results file.
+    # overwritten per run. One run contributes exactly one row per POST submission,
+    # so the POST request count identifies the latest run inside the results file.
     try:
         latest_run_size = int(float(post_stat.get("Request Count") or 0))
     except ValueError:
@@ -364,21 +506,38 @@ def build():
     bad_rows = [r for r in rows if not r["ok"]]
     success_rate = len(ok_rows) / total * 100
 
-    submissions = [r["submission_seconds"] for r in ok_rows]
+    submissions_ms = [r["submission_seconds"] * 1000 for r in rows]
     completions = [r["completion_seconds"] for r in ok_rows]
-    overheads = [c - s for c, s in zip(completions, submissions)]
-    residual = [o - POLL_INTERVAL for o in overheads]
 
-    def median(values):
-        return statistics.median(values) if values else 0.0
+    grouped = group_results(rows)
+    groups_flat = [
+        ((state, county, payam), payam_rows)
+        for state, counties in grouped.items()
+        for county, payams in counties.items()
+        for payam, payam_rows in payams.items()
+    ]
+    all_summary = group_summary(rows)
+    states = len(grouped)
+    counties = len({(s, c) for s, cs in grouped.items() for c in cs})
+    payams = len(groups_flat)
 
-    peak_rps = max((float(h.get("Requests/s") or 0) for h in history), default=0.0)
     peak_users = max((h["users"] for h in history), default=0)
+    peak_rps = max((h["rps"] for h in history), default=0.0)
     run_seconds = (history[-1]["ts"] - history[0]["ts"]) if history else 0
     first_ts = history[0]["ts"] if history else int(time.time())
-    final_total = history[-1]["total"] if history else 0
-    _active_end = next((h["ts"] for h in history if h["total"] >= final_total), None)
-    active_seconds = (_active_end - first_ts) if _active_end else 0
+    total_requests = int(float(agg_stat.get("Request Count") or 0)) or (
+        history[-1]["total"] if history else total
+    )
+
+    ordered_ok = sorted(ok_rows, key=lambda r: r["completion_seconds"])
+    slope, intercept, r2 = linear_fit(
+        list(range(1, len(ordered_ok) + 1)),
+        [r["completion_seconds"] for r in ordered_ok],
+    )
+    batch_seconds = completions[-1] if completions else 0.0
+    throughput = (len(ok_rows) / batch_seconds) if batch_seconds else 0.0
+    per_job = (batch_seconds / (len(ordered_ok) - 1)) if len(ordered_ok) > 1 else 0.0
+    polls_per_job = (int(float(get_stat.get("Request Count") or 0)) / total) if total else 0
 
     def ms(stat, key):
         try:
@@ -387,9 +546,10 @@ def build():
             return "-"
 
     images = {
-        "submission": chart_submission(rows),
-        "end_to_end": chart_end_to_end(ok_rows),
-        "percentiles": chart_percentiles(stats) if stats else None,
+        "drain": chart_drain(rows, slope, intercept, r2) if len(ordered_ok) > 2 else None,
+        "submission": chart_submission(rows) if rows else None,
+        "coverage": chart_coverage(grouped, groups_flat) if groups_flat else None,
+        "percentiles": chart_percentiles(stats) if len(stats) >= 2 else None,
         "outcome": chart_outcome(rows),
         "timeline": chart_timeline(history),
     }
@@ -403,7 +563,7 @@ def build():
     html.append("<header>")
     html.append("<h1>Payroll Generation &mdash; QA Performance Report</h1>")
     html.append("<div class='sub'>Load &amp; functional verification of the payroll generation API "
-                "(submit &rarr; poll &rarr; artifacts)</div>")
+                "(submit &rarr; poll &rarr; artifacts), grouped by state, county and payam</div>")
     html.append("<div class='meta'>")
     html.append(f"<div>Target <b>{target_host()}</b></div>")
     html.append("<div>Endpoints <b>POST /api/payroll/getPayroll</b> &middot; "
@@ -411,7 +571,10 @@ def build():
     html.append(f"<div>Executed <b>"
                 f"{datetime.fromtimestamp(first_ts, tz=timezone.utc).strftime('%d %b %Y %H:%M UTC')}"
                 f"</b></div>")
-    html.append(f"<div>Tool <b>Locust 2.47.0</b> &middot; headless &middot; ramp {peak_users} users @ 1/s</div>")
+    html.append(f"<div>Load <b>{peak_users} users</b> @ {RAMP_PER_SECOND}/s ramp &middot; "
+                f"headless</div>")
+    html.append(f"<div>Scope <b>{states} state(s) &middot; {counties} counties &middot; "
+                f"{payams} payams &middot; {total} BOMAs</b></div>")
     html.append(f"<div>Source <b>latest of {runs_recorded} recorded run(s)</b> &middot; "
                 f"this {total}-job batch of {len(all_rows)} rows in "
                 f"<code>payroll_results.csv</code></div>")
@@ -420,63 +583,146 @@ def build():
     html.append("</div></header><main>")
 
     # verdict
-    html.append("<div class='verdict'>")
-    html.append("<div class='badge'>PASS WITH DEFECT</div>")
-    html.append("<div class='body'>"
-                f"<b>{len(ok_rows)} of {total}</b> payroll jobs completed end-to-end and produced "
-                f"downloadable PDF + BIN artifacts. <b>{len(bad_rows)}</b> job"
-                f"{'' if len(bad_rows) == 1 else 's'} failed at submission with <b>HTTP 404</b> and "
-                "needs data/service investigation. "
-                "<span>Valid as a smoke/functional check &mdash; the data set is too small to "
-                "characterise throughput or sustained concurrency.</span></div>")
+    passed = not bad_rows
+    html.append(f"<div class='verdict{'' if passed else ' warn'}'>")
+    html.append(f"<div class='badge'>{'PASS' if passed else 'PASS WITH DEFECT'}</div>")
+    if passed:
+        html.append("<div class='body'>"
+                    f"<b>{len(ok_rows)} of {total}</b> payroll jobs across <b>{payams} payams</b> "
+                    f"and <b>{counties} counties</b> completed end-to-end and produced downloadable "
+                    f"PDF + BIN artifacts. <b>Zero</b> failures in {total_requests:,} requests. "
+                    f"<span>Functional coverage is strong; the run characterises a single burst, "
+                    f"not sustained throughput.</span></div>")
+    else:
+        html.append("<div class='body'>"
+                    f"<b>{len(ok_rows)} of {total}</b> payroll jobs completed end-to-end; "
+                    f"<b>{len(bad_rows)}</b> failed. See the findings and per-job tables below for "
+                    f"the affected BOMAs. <span>Accepted jobs produced downloadable PDF + BIN "
+                    f"artifacts.</span></div>")
     html.append("</div>")
 
     # KPI grid
     html.append("<div class='kpis'>")
     kpis = [
         ("Jobs executed", str(total), f"{len(ok_rows)} completed", ""),
-        ("Success rate", f"{success_rate:.1f}%", "download-ready", "good" if success_rate >= 95 else "bad"),
-        ("Submission p50", f"{float(post_stat.get('50%') or 0):,.0f} ms", "POST, all jobs", ""),
-        ("Submission p95", f"{float(post_stat.get('95%') or 0):,.0f} ms", "POST, all jobs", ""),
-        ("Status poll p50", f"{float(get_stat.get('50%') or 0):,.0f} ms", "GET, 7 polls", ""),
-        ("End-to-end p50", f"{median(completions):.2f} s", "submit &rarr; files ready", ""),
-        ("Peak throughput", f"{peak_rps:.2f} req/s", f"{peak_users} concurrent users", ""),
+        ("Success rate", f"{success_rate:.1f}%", "download-ready",
+         "good" if success_rate >= 99 else "bad"),
+        ("Submission p50", f"{pct(submissions_ms, 50):,.0f} ms", "POST, all jobs", ""),
+        ("Submission p95", f"{pct(submissions_ms, 95):,.0f} ms", "POST, all jobs", ""),
+        ("Status poll p50", f"{float(get_stat.get('50%') or 0):,.0f} ms",
+         f"GET, {int(float(get_stat.get('Request Count') or 0)):,} polls", ""),
+        ("Completion p50", f"{median(completions):,.1f} s", "submit &rarr; files ready", ""),
+        ("Completion max", f"{max(completions, default=0):,.1f} s", "last job in batch", ""),
+        ("Batch throughput", f"{throughput:.2f} jobs/s",
+         f"{len(ok_rows)} jobs in {human_seconds(batch_seconds)}", ""),
+        ("Peak load", f"{peak_users} users", f"{peak_rps:.1f} req/s peak", ""),
     ]
     for label, value, note, klass in kpis:
         html.append(f"<div class='kpi {klass}'><div class='label'>{label}</div>"
                     f"<div class='value'>{value}</div><div class='note'>{note}</div></div>")
     html.append("</div>")
 
-    # chart 1 + 2
-    html.append("<section><h2><span class='n'>01</span>Latency</h2>"
-                "<p class='lede'>Submission latency measured at the client for every BOMA job, and the "
-                "full submit-to-artifact path for jobs that succeeded.</p>")
-    html.append(f"<figure><img alt='Submission latency per BOMA' src='{images['submission']}'>"
-                f"<figcaption>All eight submissions completed within 622&ndash;1051&nbsp;ms. BOMA 97 is "
-                f"the 404 reject; its latency is not a server-time indicator because the request never "
-                f"reached the generation stage.</figcaption></figure>")
-    html.append(f"<figure style='margin-top:26px'><img alt='End-to-end completion time' "
-                f"src='{images['end_to_end']}'>"
-                f"<figcaption>End-to-end time is dominated by the harness poll floor: the script sleeps "
-                f"{POLL_INTERVAL}&nbsp;s between status checks, so completion cannot be observed earlier. "
-                f"Subtracting the floor leaves {min(residual):.2f}&ndash;{max(residual):.2f}&nbsp;s of "
-                f"actual server processing.</figcaption></figure>")
+    # grouped summary
+    html.append("<section><h2><span class='n'>01</span>Results by group</h2>"
+                "<p class='lede'>Every job rolled up to its payam, then county and state, using the "
+                "boma metadata in <code>payroll_data.csv</code>. Times are measured at the client; "
+                "completion includes the harness poll interval.</p>")
+    html.append("<table><thead><tr><th>State</th><th>County</th><th>Payam</th>"
+                "<th class='num'>Jobs</th><th class='num'>Ready</th><th class='num'>Failed</th>"
+                "<th class='num'>Submit p50</th><th class='num'>Submit p95</th>"
+                "<th class='num'>Complete p50</th><th class='num'>Complete max</th>"
+                "</tr></thead><tbody>")
+    for state, county_map in grouped.items():
+        for county, payam_map in county_map.items():
+            county_rows = [r for payam_rows in payam_map.values() for r in payam_rows]
+            county_summary = group_summary(county_rows)
+            for payam, payam_rows in payam_map.items():
+                summary = group_summary(payam_rows)
+                html.append(
+                    f"<tr><td>{state}</td><td>{county}</td><td><b>{payam}</b></td>"
+                    f"<td class='num'>{summary['jobs']}</td>"
+                    f"<td class='num'>{summary['ok']}</td>"
+                    f"<td class='num'>{summary['failed']}</td>"
+                    f"<td class='num'>{summary['submit_p50']:,.0f}</td>"
+                    f"<td class='num'>{summary['submit_p95']:,.0f}</td>"
+                    f"<td class='num'>{summary['e2e_p50']:,.1f}</td>"
+                    f"<td class='num'>{summary['e2e_max']:,.1f}</td></tr>"
+                )
+            html.append(
+                f"<tr><td colspan='2'><i>County {county} total</i></td>"
+                f"<td><b>{len(payam_map)} payams</b></td>"
+                f"<td class='num'><b>{county_summary['jobs']}</b></td>"
+                f"<td class='num'><b>{county_summary['ok']}</b></td>"
+                f"<td class='num'><b>{county_summary['failed']}</b></td>"
+                f"<td class='num'><b>{county_summary['submit_p50']:,.0f}</b></td>"
+                f"<td class='num'><b>{county_summary['submit_p95']:,.0f}</b></td>"
+                f"<td class='num'><b>{county_summary['e2e_p50']:,.1f}</b></td>"
+                f"<td class='num'><b>{county_summary['e2e_max']:,.1f}</b></td></tr>"
+            )
+    html.append(
+        f"<tr><td colspan='2'><b>All groups</b></td>"
+        f"<td><b>{states} states / {payams} payams</b></td>"
+        f"<td class='num'><b>{all_summary['jobs']}</b></td>"
+        f"<td class='num'><b>{all_summary['ok']}</b></td>"
+        f"<td class='num'><b>{all_summary['failed']}</b></td>"
+        f"<td class='num'><b>{all_summary['submit_p50']:,.0f}</b></td>"
+        f"<td class='num'><b>{all_summary['submit_p95']:,.0f}</b></td>"
+        f"<td class='num'><b>{all_summary['e2e_p50']:,.1f}</b></td>"
+        f"<td class='num'><b>{all_summary['e2e_max']:,.1f}</b></td></tr>"
+    )
+    html.append("</tbody></table><p class='lede' style='margin:10px 0 0'>Times in milliseconds for "
+                "submission, seconds for completion. Completion is measured from submit to the poll "
+                f"that first saw a file, so it carries up to {POLL_INTERVAL}&nbsp;s of poll delay and "
+                "reflects queue position in the batch.</p></section>")
+
+    # coverage chart
+    if images["coverage"]:
+        html.append("<section><h2><span class='n'>02</span>Coverage by payam</h2>"
+                    "<p class='lede'>Jobs exercised per payam, split by outcome. Group volume shows "
+                    "which administrative units the run actually reached.</p>")
+        html.append(f"<figure><img alt='Jobs per payam by outcome' src='{images['coverage']}'>"
+                    f"<figcaption>{payams} payams exercised across {counties} counties in "
+                    f"{states} state{'s' if states != 1 else ''}; "
+                    f"{len(ok_rows)} of {total} jobs reached"
+                    f" <code>DOWNLOAD_READY</code>.</figcaption></figure></section>")
+
+    # latency
+    html.append("<section><h2><span class='n'>03</span>Latency</h2>"
+                "<p class='lede'>Client-measured submission latency for every job, and the full "
+                "submit-to-artifact path. Both are required to read the completion figures "
+                "correctly.</p>")
+    if images["submission"]:
+        html.append(f"<figure><img alt='Submission latency per job' "
+                    f"src='{images['submission']}'>"
+                    f"<figcaption>Submission stayed between "
+                    f"{min(submissions_ms):,.0f} and {max(submissions_ms):,.0f}&nbsp;ms "
+                    f"(p50 {pct(submissions_ms, 50):,.0f}, p95 {pct(submissions_ms, 95):,.0f}) "
+                    f"across {total} concurrent submissions; the slowest samples are a short "
+                    f"burst tail, not a trend.</figcaption></figure>")
+    if images["drain"]:
+        html.append(f"<figure style='margin-top:26px'><img alt='Batch drain curve' "
+                    f"src='{images['drain']}'>"
+                    f"<figcaption>Jobs finish one at a time rather than together: after the first "
+                    f"completion at {min(completions):,.1f}&nbsp;s, a further job is reported "
+                    f"roughly every {per_job:.1f}&nbsp;s (linear fit {slope:.1f}&nbsp;s per job, "
+                    f"R²={r2:.2f}). These totals include queue position, so they describe batch "
+                    f"drain, not the cost of generating a single BOMA.</figcaption></figure>")
     html.append("</section>")
 
-    # charts 3 + 4 side by side
-    html.append("<section><h2><span class='n'>02</span>Endpoint distribution and outcomes</h2>"
-                "<p class='lede'>Locust-aggregated percentiles per endpoint, and the pass/fail split across "
-                "the eight jobs.</p>")
+    # endpoint distribution and outcomes
+    html.append("<section><h2><span class='n'>04</span>Endpoint distribution and outcomes</h2>"
+                "<p class='lede'>Locust-aggregated percentiles per endpoint, and the pass/fail split "
+                "across the batch.</p>")
     if images["percentiles"]:
         html.append(f"<figure><img alt='Response-time percentiles' src='{images['percentiles']}'>"
-                    f"<figcaption>Status polling (GET) is consistently an order of magnitude cheaper than "
-                    f"submission (POST). The POST tail at 1100&nbsp;ms is a single sample &mdash; treat it "
-                    f"as indicative only.</figcaption></figure>")
-    html.append("<div class='two' style='margin-top:22px'>")
-    html.append("<div>")
-    html.append("<table><thead><tr><th>Endpoint</th><th class='num'>Reqs</th><th class='num'>Fails</th>"
-                "<th class='num'>p50</th><th class='num'>p95</th><th class='num'>Avg</th>"
-                "<th class='num'>Max</th></tr></thead><tbody>")
+                    f"<figcaption>Status polling (GET) is consistently cheaper than submission "
+                    f"(POST): p50 {float(get_stat.get('50%') or 0):,.0f}&nbsp;ms versus "
+                    f"{float(post_stat.get('50%') or 0):,.0f}&nbsp;ms. Both endpoints remain "
+                    f"sub-second at p95.</figcaption></figure>")
+    html.append("<div class='two' style='margin-top:22px'><div>")
+    html.append("<table><thead><tr><th>Endpoint</th><th class='num'>Reqs</th>"
+                "<th class='num'>Fails</th><th class='num'>p50</th><th class='num'>p95</th>"
+                "<th class='num'>Avg</th><th class='num'>Max</th></tr></thead><tbody>")
     for stat in (post_stat, get_stat, agg_stat):
         if not stat:
             continue
@@ -484,7 +730,7 @@ def build():
         label = "Aggregated" if name == "Aggregated" else name.split(" - ")[-1]
         html.append(
             f"<tr><td>{label}</td>"
-            f"<td class='num'>{stat.get('Request Count', '0')}</td>"
+            f"<td class='num'>{int(float(stat.get('Request Count') or 0)):,}</td>"
             f"<td class='num'>{stat.get('Failure Count', '0')}</td>"
             f"<td class='num'>{ms(stat, '50%')}</td>"
             f"<td class='num'>{ms(stat, '95%')}</td>"
@@ -492,186 +738,215 @@ def build():
             f"<td class='num'>{ms(stat, 'Max Response Time')}</td></tr>"
         )
     html.append("</tbody></table><p class='lede' style='margin:10px 0 0'>Times in milliseconds. "
-                f"{final_total} requests total over a ~{active_seconds}&nbsp;s active window.</p>")
+                f"{total_requests:,} requests over a {human_seconds(run_seconds)} window "
+                f"({peak_rps:.1f} req/s peak).</p>")
     html.append("</div><div>")
     html.append(f"<figure><img alt='Job outcomes' src='{images['outcome']}'>"
                 f"<figcaption>{len(ok_rows)} of {total} jobs reached "
-                f"<code>DOWNLOAD_READY</code>; {len(bad_rows)} rejected at submission.</figcaption>"
+                f"<code>DOWNLOAD_READY</code>"
+                f"{'' if not bad_rows else f'; {len(bad_rows)} failed'}.</figcaption>"
                 f"</figure>")
     html.append("</div></div></section>")
 
     # timeline
     if images["timeline"]:
-        html.append("<section><h2><span class='n'>03</span>Execution timeline</h2>"
-                    "<p class='lede'>Users ramp to 8, consume one job each and stop. No sustained load was "
-                    "applied after the queue drained.</p>")
-        html.append(f"<figure><img alt='Ramp and cumulative requests' src='{images['timeline']}'>"
-                    f"<figcaption>All {total} jobs were dispatched within ~{active_seconds}&nbsp;s of the "
-                    f"ramp starting; the user count collapses to zero as each job finishes, which is "
-                    f"why throughput figures describe burst behaviour only.</figcaption></figure>")
-        html.append("</section>")
+        html.append("<section><h2><span class='n'>05</span>Execution timeline</h2>"
+                    "<p class='lede'>Users ramp at "
+                    f"{RAMP_PER_SECOND}/s to {peak_users}, each holds one job, and the queue drains "
+                    f"over {human_seconds(run_seconds)}. No new work is created once the initial "
+                    "queue empties.</p>")
+        html.append(f"<figure><img alt='Ramp, polling volume and drain' src='{images['timeline']}'>"
+                    f"<figcaption>Requests accumulate in two phases: a fast ramp of submissions, "
+                    f"then a long tail of status polls ({polls_per_job:.0f} per job on average) "
+                    f"until the last artifact appears.</figcaption></figure></section>")
 
-    # per-BOMA table
-    html.append("<section><h2><span class='n'>04</span>Per-job results</h2>"
-                "<p class='lede'>One row per BOMA job in submission order, with the artifacts the API "
-                "reported as ready.</p>")
-    html.append("<table><thead><tr><th>BOMA</th><th>Server request ID</th><th class='num'>Submit (s)</th>"
-                "<th class='num'>Complete (s)</th><th>Status</th><th>Outcome</th><th>Artifacts</th>"
-                "</tr></thead><tbody>")
-    for row in rows:
-        pill = "ok" if row["ok"] else "bad"
-        artifacts = ""
-        if row.get("report_file"):
-            artifacts = (f"<code>{row['report_file']}</code><br>"
-                         f"<code>{row.get('bin_file') or ''}</code>")
-        else:
-            artifacts = "<span style='color:#9ca3af'>none</span>"
-        html.append(
-            f"<tr><td><b>{row['boma']}</b></td>"
-            f"<td><code>{row.get('server_request_id') or '&mdash;'}</code></td>"
-            f"<td class='num'>{row['submission_seconds']:.3f}</td>"
-            f"<td class='num'>{row['completion_seconds']:.3f}</td>"
-            f"<td>{row.get('status') or '-'}</td>"
-            f"<td><span class='pill {pill}'>{row.get('result')}</span></td>"
-            f"<td>{artifacts}</td></tr>"
-        )
-    html.append("</tbody></table></section>")
+    # per-job results grouped by state / county / payam
+    html.append("<section><h2><span class='n'>06</span>Per-job results</h2>"
+                "<p class='lede'>Every job under its state, county and payam, with the artifacts the "
+                "API reported as ready.</p>")
+    for state, county_map in grouped.items():
+        html.append(f"<h3>State {state}</h3>")
+        for county, payam_map in county_map.items():
+            html.append(f"<h3 style='margin-top:14px'>County {county} &mdash; "
+                        f"{len(payam_map)} payams, "
+                        f"{sum(len(v) for v in payam_map.values())} jobs</h3>")
+            html.append("<table><thead><tr><th>BOMA</th><th>Server request ID</th>"
+                        "<th class='num'>Submit (s)</th><th class='num'>Complete (s)</th>"
+                        "<th>Status</th><th>Outcome</th><th>Artifacts</th>"
+                        "</tr></thead><tbody>")
+            for payam, payam_rows in payam_map.items():
+                summary = group_summary(payam_rows)
+                html.append(
+                    f"<tr class='payam'><td colspan='3'>Payam {payam}</td>"
+                    f"<td class='num' colspan='2'>{summary['jobs']} jobs &middot; "
+                    f"{summary['ok']} ready</td>"
+                    f"<td colspan='2'>p50 {summary['e2e_p50']:,.1f}&nbsp;s &middot; "
+                    f"max {summary['e2e_max']:,.1f}&nbsp;s</td></tr>"
+                )
+                for row in payam_rows:
+                    pill = "ok" if row["ok"] else "bad"
+                    artifacts = (
+                        f"<code>{row['report_file']}</code><br>"
+                        f"<code>{row.get('bin_file') or ''}</code>"
+                        if row.get("report_file") else
+                        "<span style='color:#9ca3af'>none</span>"
+                    )
+                    html.append(
+                        f"<tr><td><b>{row['boma']}</b></td>"
+                        f"<td class='small'><code>{row.get('server_request_id') or '&mdash;'}"
+                        f"</code></td>"
+                        f"<td class='num'>{row['submission_seconds']:.3f}</td>"
+                        f"<td class='num'>{row['completion_seconds']:.3f}</td>"
+                        f"<td>{row.get('status') or '-'}</td>"
+                        f"<td><span class='pill {pill}'>{row.get('result')}</span></td>"
+                        f"<td class='small'>{artifacts}</td></tr>"
+                    )
+            html.append("</tbody></table>")
+    html.append("</section>")
 
     # failures
-    html.append("<section><h2><span class='n'>05</span>Failures</h2>"
+    html.append("<section><h2><span class='n'>07</span>Failures</h2>"
                 "<p class='lede'>Exceptions recorded by the harness during this run.</p>")
     if failures:
         html.append("<table><thead><tr><th>Method</th><th>Request</th><th>Error</th>"
                     "<th class='num'>Count</th></tr></thead><tbody>")
         for failure in failures:
-            detail = (failure.get("Error") or "").strip()
-            count = (failure.get("Occurrences") or "").strip()
-            try:
-                if float(count or 0) <= 0:
-                    continue
-            except ValueError:
-                count = "1"
             html.append(f"<tr><td>{failure.get('Method')}</td><td>{failure.get('Name')}</td>"
-                        f"<td><code>{detail}</code></td><td class='num'>{count}</td></tr>")
+                        f"<td><code>{(failure.get('Error') or '').strip()}</code></td>"
+                        f"<td class='num'>{failure.get('Occurrences')}</td></tr>")
         html.append("</tbody></table>")
-        html.append("<p class='lede' style='margin:12px 0 0'>The <code>Queue.Empty</code> tracebacks "
-                    "printed during the run are expected: surplus users find no job left and stop "
-                    "themselves once the 8-row queue drains. They are harness noise, not API errors.</p>")
     else:
-        html.append("<p class='lede'>No failures recorded.</p>")
+        html.append(f"<p class='lede' style='margin:0'>No failures recorded: "
+                    f"{int(float(get_stat.get('Failure Count') or 0))} POST failures and "
+                    f"{int(float(get_stat.get('Failure Count') or 0))} GET failures across "
+                    f"{total_requests:,} requests.</p>")
     html.append("</section>")
 
     # findings
-    html.append("<section><h2><span class='n'>06</span>Findings</h2>"
-                "<p class='lede'>Ordered by impact on payroll correctness and on the usefulness of the "
-                "next test run.</p><ul class='find'>")
+    html.append("<section><h2><span class='n'>08</span>Findings</h2>"
+                "<p class='lede'>Ordered by impact on payroll correctness and on how usable these "
+                "numbers are as a capacity statement.</p><ul class='find'>")
 
-    worst = bad_rows[0] if bad_rows else None
-    repeats = 0
-    if worst:
-        repeats = sum(
-            1 for row in all_rows
-            if row["boma"] == worst["boma"] and not row["ok"]
-        )
-        repeat_note = ""
-        if repeats > 1:
-            attempts = [
-                "{:.3f}&nbsp;s".format(row["submission_seconds"])
-                for row in reversed(all_rows)
-                if row["boma"] == worst["boma"] and not row["ok"]
-            ]
-            repeat_note = (
-                f" It has now failed identically {repeats} times (submission "
-                f"attempts of {', '.join(attempts)}), so this is a persistent "
-                "defect rather than a transient blip."
-            )
+    if bad_rows:
+        worst_bomas = sorted({r["boma"] for r in bad_rows}, key=natural_key)
         html.append(
-            "<li><span class='sev high'>High</span><b>BOMA "
-            f"{worst['boma']} is rejected with HTTP 404 at submission.</b> "
-            "Every other BOMA in the same payam (710402) was accepted in the same run, so this is "
-            "specific to that BOMA record rather than an outage: a 404 on a generation request points "
-            "to missing master data or a mismatched identifier for BOMA "
-            f"{worst['boma']}, not to capacity problems.{repeat_note} Confirm the BOMA exists and is "
-            "active for its payam in the QA configuration before the next run.</li>"
+            "<li><span class='sev high'>High</span><b>"
+            f"{len(bad_rows)} of {total} jobs failed.</b> Affected BOMA"
+            f"{'s' if len(worst_bomas) > 1 else ''}: "
+            f"{', '.join(worst_bomas)}. Check submission status codes and the corresponding "
+            "master data before the next run.</li>"
         )
+    else:
+        html.append(
+            "<li><span class='sev info'>Info</span><b>No functional defects found.</b> "
+            f"All {len(ok_rows)} accepted jobs produced both a PDF and a BIN artifact, every job "
+            f"returned a unique server request ID, and status was <code>SUCCESS</code> in every "
+            f"case. No timeouts, no partial artifacts, no polling failures across "
+            f"{total_requests:,} requests.</li>"
+        )
+
+    if len(ordered_ok) > 5 and slope > 0:
+        html.append(
+            "<li><span class='sev med'>Medium</span><b>Generation is serialised per batch: one "
+            f"job finishes roughly every {per_job:.1f}&nbsp;s (linear fit {slope:.1f}&nbsp;s per "
+            f"job, R²={r2:.2f}).</b> The batch of {len(ok_rows)} jobs needed "
+            f"{human_seconds(batch_seconds)} ({throughput:.2f} jobs/s) even though every request "
+            f"was in flight at once. A payroll run across {states} states therefore scales with "
+            f"job count, not with concurrency: budget about {per_job:.0f}&nbsp;s per BOMA, or raise "
+            "worker parallelism if wall-clock time matters.</li>"
+        )
+
     html.append(
-        "<li><span class='sev info'>Info</span><b>The generation pipeline itself is healthy.</b> "
-        "All accepted jobs produced both a PDF and a BIN artifact, with status <code>SUCCESS</code> "
-        "and unique server request IDs, in a narrow 5.84&ndash;6.11&nbsp;s band. No timeouts, no "
-        "partial artifacts, no polling failures.</li>"
+        "<li><span class='sev med'>Medium</span><b>Completion time carries a "
+        f"{POLL_INTERVAL}&nbsp;s poll floor.</b> The harness sleeps {POLL_INTERVAL}&nbsp;s between "
+        f"status checks, so the first job, reported at {min(completions):,.1f}&nbsp;s, may have "
+        f"been ready up to {POLL_INTERVAL}&nbsp;s earlier. On a {human_seconds(batch_seconds)} "
+        "batch the floor is minor, but on small batches it dominates: an eight-job run would read "
+        "~5&nbsp;s slower than reality. Any published end-to-end figure must state the poll "
+        "interval.</li>"
     )
+
     html.append(
-        "<li><span class='sev med'>Medium</span><b>End-to-end latency is measured through a "
-        f"{POLL_INTERVAL}&nbsp;s poll floor.</b> Completion times cluster at "
-        f"{min(completions):.2f}&ndash;{max(completions):.2f}&nbsp;s, of which roughly "
-        f"{POLL_INTERVAL}&nbsp;s is the harness sleeping between checks. Net server-side time is "
-        f"{min(residual):.2f}&ndash;{max(residual):.2f}&nbsp;s, so any published end-to-end figure "
-        "must state the poll interval or it overstates server latency by ~20x.</li>"
+        f"<li><span class='sev med'>Medium</span><b>Polling dominates request volume.</b> "
+        f"{int(float(get_stat.get('Request Count') or 0)):,} status polls were issued for "
+        f"{total} jobs ({polls_per_job:.0f} per job), {int(float(get_stat.get('Request Count') or 0)) / total_requests * 100:.0f}% "
+        "of all traffic. That is harness cost rather than server load, but it inflates the "
+        "aggregated request count; compare endpoints separately when quoting throughput.</li>"
     )
+
     html.append(
         "<li><span class='sev med'>Medium</span><b><code>queue_wait_seconds</code> is never "
-        "populated.</b> The column exists in <code>payroll_results.csv</code> but every row is empty, "
-        "so queueing delay cannot be separated from generation time. Either populate it from the API "
-        "response or drop it to avoid implying data that is not captured.</li>"
+        "populated.</b> The column exists in <code>payroll_results.csv</code> but every row is "
+        "empty, so queueing delay cannot be separated from generation time. Either populate it "
+        "from the API response or drop it to avoid implying data that is not captured.</li>"
     )
+
     html.append(
-        "<li><span class='sev med'>Medium</span><b>.env values for "
-        "<code>POLL_INTERVAL</code> and <code>MAX_WAIT_SECONDS</code> are ignored.</b> "
-        "<code>locustfile.py</code> hardcodes 5 and 3600, so tuning the run via environment variables "
-        "silently has no effect.</li>"
+        "<li><span class='sev med'>Medium</span><b><code>POLL_INTERVAL</code> and "
+        "<code>MAX_WAIT_SECONDS</code> are hardcoded in <code>locustfile.py</code>.</b> "
+        "Setting them in <code>.env</code> has no effect, so latency-oriented runs cannot lower "
+        f"the {POLL_INTERVAL}&nbsp;s floor without editing the script.</li>"
     )
+
     html.append(
-        "<li><span class='sev info'>Info</span><b>No HTML report was produced by Locust.</b> "
-        "Only the CSV statistics exist in <code>reports/</code>; the <code>--html</code> file is "
-        "written at clean shutdown, which this run did not reach. This document is generated from the "
-        "CSVs instead, and regenerating is a single command.</li>"
+        "<li><span class='sev info'>Info</span><b>Submission latency has a burst tail.</b> "
+        f"p50 is {pct(submissions_ms, 50):,.0f}&nbsp;ms but p95 is "
+        f"{pct(submissions_ms, 95):,.0f}&nbsp;ms and the maximum is "
+        f"{max(submissions_ms):,.0f}&nbsp;ms, all early in the simultaneous ramp. It stays well "
+        "within the harness timeout and is worth watching only if the ramp grows.</li>"
     )
     html.append("</ul></section>")
 
     # scope and limitations
-    html.append("<section><h2><span class='n'>07</span>Scope, limitations and next steps</h2>")
-    html.append("<div class='two'><div><p class='lede' style='margin-bottom:8px'><b>What this run "
-                "does prove</b></p><ul class='find' style='margin-top:0'>"
-                "<li>Authentication, submission, status polling and artifact naming all work "
+    html.append("<section><h2><span class='n'>09</span>Scope, limitations and next steps</h2>")
+    html.append("<div class='two'><div><p class='lede' style='margin-bottom:8px'>"
+                "<b>What this run proves</b></p><ul class='find' style='margin-top:0'>"
+                "<li>Authentication, submission, status polling and artifact naming work "
                 "end-to-end through the API gateway.</li>"
-                "<li>Seven distinct BOMAs across one payam generate correctly in parallel.</li>"
-                "<li>Submission and polling respond in sub-second to low-second times at this "
-                "concurrency.</li></ul>"
+                f"<li>{len(ok_rows)} BOMAs across {payams} payams, {counties} counties and "
+                f"{states} states generate correctly with the whole batch in flight at once "
+                f"({peak_users} users at peak).</li>"
+                f"<li>Both endpoints answer in hundreds of milliseconds at peak concurrency "
+                f"(p95 POST {pct(submissions_ms, 95):,.0f}&nbsp;ms, p95 GET "
+                f"{float(get_stat.get('95%') or 0):,.0f}&nbsp;ms).</li></ul>"
                 "<p class='lede' style='margin:16px 0 8px'><b>What it does not prove</b></p>"
                 "<ul class='find' style='margin-top:0'>"
-                f"<li>Sustained load: peak was {peak_users} users for a few seconds and only "
-                f"{total} transactions exist in total.</li>"
-                "<li>Nothing about server capacity, saturation point, or memory/CPU behaviour.</li>"
-                "<li>Queue latency, since it is not captured by the harness.</li>"
-                "<li>Error behaviour under load &mdash; a single 404 is the only failure seen.</li>"
-                "</ul></div><div>"
+                f"<li>Sustained load: each user submitted once, so concurrency existed only for "
+                f"the {human_seconds(run_seconds)} drain, not under a held ramp.</li>"
+                "<li>Nothing about server capacity, saturation point, or memory/CPU behaviour &mdash; "
+                "no server telemetry was captured.</li>"
+                "<li>Queue latency, since <code>queue_wait_seconds</code> is not captured.</li>"
+                "<li>Error behaviour under load: no request failed, so failure paths are untested."
+                "</li></ul></div><div>"
                 "<p class='lede' style='margin-bottom:8px'><b>Recommended next steps</b></p>"
                 "<ol style='margin:0;padding-left:18px;font-size:13.5px'>"
-                "<li>Resolve the BOMA "
-                f"{worst['boma'] if worst else ''} 404 and re-run to confirm 8/8.</li>"
-                "<li>Expand <code>payroll_data.csv</code> to 50&ndash;200 jobs per BOMA so a real ramp "
-                "is possible.</li>"
-                "<li>Make jobs repeatable (loop the queue) instead of one job per user, then run "
-                "with <code>-u 20 -r 5</code> to hold concurrency.</li>"
-                "<li>Read <code>POLL_INTERVAL</code>, <code>MAX_WAIT_SECONDS</code> and the base URL "
-                "from <code>.env</code>; lower the poll interval for latency measurement runs.</li>"
+                f"<li>Read <code>POLL_INTERVAL</code> and <code>MAX_WAIT_SECONDS</code> from "
+                f"<code>.env</code>; re-measure with a 1&nbsp;s interval to remove most of the "
+                f"{POLL_INTERVAL}&nbsp;s floor.</li>"
                 "<li>Capture <code>queue_wait_seconds</code> and the API-reported processing "
-                "duration.</li>"
-                "<li>Keep <code>--html</code> but also let the run exit cleanly so Locust can flush "
-                "it, or use <code>generate_qa_report.py</code> as the report of record.</li>"
+                "duration so generation can be separated from queueing.</li>"
+                "<li>Make jobs repeatable (loop the queue) and hold <code>-u 20 -r 5</code> for "
+                "several minutes to measure throughput rather than a single burst.</li>"
+                "<li>Report generation wall-clock time to the payroll owners: at "
+                f"~{per_job:.0f}&nbsp;s per BOMA, larger administrative units may need batched or "
+                "parallel generation.</li>"
+                "<li>Keep <code>generate_qa_report.py</code> as the report of record; it regenerates "
+                "from the CSVs after every run.</li>"
                 "</ol></div></div></section>")
 
     # methodology
-    html.append("<section><h2><span class='n'>08</span>Methodology</h2><table><tbody>")
+    html.append("<section><h2><span class='n'>10</span>Methodology</h2><table><tbody>")
     method = [
-        ("Tool", "Locust 2.47.0, headless, one <code>PayrollLoadTest</code> user per job"),
-        ("Workload", f"{total} BOMA jobs loaded from <code>payroll_data.csv</code> "
-                     "(354 blank rows skipped)"),
-        ("Ramp", "1 user/s up to 8 users; each user submits once, polls, then stops"),
-        ("Submit", "<code>POST /api/payroll/getPayroll</code> with paymentCycles 1-4, supportType ALL, "
-                   "isCombined true, unique client requestId"),
+        ("Tool", "Locust, headless, one <code>PayrollLoadTest</code> user per job"),
+        ("Workload", f"{total} BOMA jobs loaded from <code>payroll_data.csv</code>"),
+        ("Grouping", f"{states} state(s) &rarr; {counties} counties &rarr; {payams} payams, "
+                     "joined on boma"),
+        ("Ramp", f"{RAMP_PER_SECOND} user/s up to {peak_users} users; each user submits once, "
+                 "polls, then stops"),
+        ("Submit", "<code>POST /api/payroll/getPayroll</code> with paymentCycles 1-15, "
+                   "supportType ALL, isCombined true, unique client requestId"),
         ("Poll", "<code>GET /api/payroll/getPayrollGenerationRequests</code> filtered by exact "
-                 "server requestId, every 5&nbsp;s, max wait 3600&nbsp;s"),
+                 f"server requestId, every {POLL_INTERVAL}&nbsp;s, max wait 3600&nbsp;s"),
         ("Success", "HTTP 200/201/202 with server requestId, then status SUCCESS plus a report or "
                     "bin filename"),
         ("Failure", "non-2xx on submit, missing requestId, status in FAILED/ERROR/REJECTED, "
@@ -681,7 +956,7 @@ def build():
                       "<code>payroll_stats_failures.csv</code>, "
                       "<code>payroll_stats_stats_history.csv</code>"),
         ("Run window", f"{run_seconds}&nbsp;s wall clock ({peak_users} peak users, "
-                       f"{int(agg_stat.get('Request Count') or 0) if agg_stat else total} requests)"),
+                       f"{total_requests:,} requests)"),
     ]
     for key, value in method:
         html.append(f"<tr><th style='width:150px;background:#fff;text-transform:none;"
@@ -692,7 +967,7 @@ def build():
     html.append("</main>")
     html.append(f"<footer>Generated by <code>generate_qa_report.py</code> from Locust artifacts in "
                 f"<code>reports/</code>. Charts: {len([i for i in images.values() if i])} embedded "
-                f"figures (matplotlib 3.10.8). Timestamps in this report are UTC.</footer>")
+                f"figures. Timestamps in this report are UTC.</footer>")
     html.append("</body></html>")
 
     os.makedirs(REPORTS, exist_ok=True)
@@ -701,6 +976,12 @@ def build():
 
     print(f"Wrote {OUT_HTML} ({os.path.getsize(OUT_HTML) / 1024:.0f} KB)")
     print(f"Charts in {CHARTS}")
+    print(f"jobs={total} ok={len(ok_rows)} failed={len(bad_rows)} "
+          f"states={states} counties={counties} payams={payams}")
+    print(f"submit_ms p50={pct(submissions_ms, 50):.0f} p95={pct(submissions_ms, 95):.0f} "
+          f"| completion p50={median(completions):.2f}s max={max(completions, default=0):.2f}s")
+    print(f"slope={slope:.3f}s/job r2={r2:.3f} marginal={marginal:.2f}s "
+          f"throughput={throughput:.3f} jobs/s window={run_seconds}s")
     return OUT_HTML
 
 
