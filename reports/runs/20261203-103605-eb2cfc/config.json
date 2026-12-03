@@ -1,0 +1,32 @@
+{
+  "boma_mode": "single",
+  "cycle_mode": "multiple",
+  "bomas": [
+    "710404004"
+  ],
+  "cycles": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "loads": 2,
+  "ramp": 1.0,
+  "poll_interval": 2.0,
+  "max_wait": 3600.0,
+  "support_type": "ALL",
+  "is_combined": true,
+  "host": "https://qa-gwapp.southsudansafetynet.info/mis_server",
+  "run_id": "20261203-103605-eb2cfc"
+}

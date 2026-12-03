@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Payroll Load Test - Control Panel</title>
+<style>
+  :root{
+    --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --bg:#f5f7fa;
+    --blue:#1f4e79; --blue-soft:#eef4fb; --green:#1a7f37; --green-soft:#e8f6ec;
+    --red:#c62828; --red-soft:#fdecec; --amber:#b26a00; --amber-soft:#fff5e5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  header{background:#0f172a;color:#e2e8f0;padding:22px 28px}
+  header h1{margin:0;font-size:20px;letter-spacing:-.2px;color:#fff}
+  header p{margin:4px 0 0;font-size:12.5px;color:#94a3b8}
+  header .env{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px}
+  header .env span{background:#1e293b;border:1px solid #334155;border-radius:999px;padding:2px 10px;color:#cbd5e1}
+  header .env span.bad{background:#3b1d1d;border-color:#7f1d1d;color:#fca5a5}
+  main{max-width:1180px;margin:0 auto;padding:20px 20px 60px;display:grid;
+    grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:18px;align-items:start}
+  @media (max-width:1000px){main{grid-template-columns:1fr}}
+  section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:18px}
+  section h2{margin:0 0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.7px;color:#475569}
+  section .hint{margin:0 0 12px;font-size:12px;color:var(--muted)}
+  label.field{display:block;font-size:12px;color:#475569;margin-bottom:5px;font-weight:600}
+  input[type=text],input[type=number],select{width:100%;padding:8px 10px;border:1px solid var(--line);
+    border-radius:8px;font:inherit;font-size:13.5px;background:#fff;color:var(--ink)}
+  input[type=number]{font-variant-numeric:tabular-nums}
+  input:focus,select:focus{outline:2px solid #bfd7ee;border-color:#93b8d8}
+  .row{display:grid;gap:10px}
+  .row.c2{grid-template-columns:1fr 1fr}
+  .row.c3{grid-template-columns:1fr 1fr 1fr}
+  .field{margin-bottom:12px}
+  .switch{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#f8fafc}
+  .switch button{border:0;background:transparent;padding:6px 14px;font:inherit;font-size:12.5px;
+    color:#475569;cursor:pointer;font-weight:600}
+  .switch button.on{background:var(--blue);color:#fff}
+  .head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+  .meta{font-size:12px;color:var(--muted)}
+  .meta b{color:var(--ink)}
+  .file{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px dashed #cbd5e1;
+    border-radius:9px;background:#f8fafc;font-size:12.5px}
+  .file .name{font-weight:600;color:var(--ink);word-break:break-all}
+  .btn{border:1px solid var(--line);background:#fff;color:#334155;border-radius:8px;padding:7px 13px;
+    font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+  .btn:hover{background:#f1f5f9}
+  .btn.primary{background:var(--green);border-color:var(--green);color:#fff}
+  .btn.primary:hover{background:#166a2d}
+  .btn.danger{background:#fff;border-color:#f3c7c7;color:var(--red)}
+  .btn.danger:hover{background:var(--red-soft)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn.small{padding:4px 9px;font-size:11.5px}
+  .toolbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+  .list{border:1px solid var(--line);border-radius:9px;max-height:250px;overflow:auto;background:#fff}
+  .list .group{position:sticky;top:0;background:#eef2f7;font-size:10.5px;letter-spacing:.5px;
+    text-transform:uppercase;color:#475569;padding:4px 10px;border-bottom:1px solid var(--line)}
+  .item{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid #f1f5f9;
+    font-size:12.5px;cursor:pointer}
+  .item:hover{background:#f8fafc}
+  .item input{accent-color:var(--blue);margin:0}
+  .item .b{font-weight:600;font-variant-numeric:tabular-nums}
+  .item .p{color:var(--muted);margin-left:auto;font-size:11.5px;text-align:right}
+  .empty{padding:18px;text-align:center;color:var(--muted);font-size:12.5px}
+  .cycles{display:flex;flex-wrap:wrap;gap:6px}
+  .cycle{border:1px solid var(--line);border-radius:7px;background:#fff;min-width:38px;
+    padding:5px 0;font:inherit;font-size:12.5px;font-variant-numeric:tabular-nums;color:#334155;
+    cursor:pointer;font-weight:600}
+  .cycle.on{background:var(--blue);border-color:var(--blue);color:#fff}
+  .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px}
+  .status{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+  .badge{font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;
+    padding:3px 10px;border-radius:999px;background:#eef2f7;color:#334155}
+  .badge.running{background:var(--blue-soft);color:var(--blue)}
+  .badge.completed{background:var(--green-soft);color:var(--green)}
+  .badge.failed{background:var(--red-soft);color:var(--red)}
+  .badge.stopped{background:var(--amber-soft);color:var(--amber)}
+  .bar{height:8px;border-radius:999px;background:#eef2f7;overflow:hidden;margin:6px 0 10px}
+  .bar i{display:block;height:100%;width:0;background:var(--green);transition:width .4s ease}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .kpi{border:1px solid var(--line);border-radius:9px;padding:7px 9px}
+  .kpi .k{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+  .kpi .v{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #f1f5f9;vertical-align:top}
+  th{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);background:#fafbfc}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .scroll{max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:9px}
+  .pill{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
+  .pill.ok{background:var(--green-soft);color:var(--green)}
+  .pill.bad{background:var(--red-soft);color:var(--red)}
+  .pill.wait{background:var(--amber-soft);color:var(--amber)}
+  pre.log{margin:10px 0 0;background:#0f172a;color:#cbd5e1;border-radius:9px;padding:10px 12px;
+    font:11.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:180px;overflow:auto;
+    white-space:pre-wrap;word-break:break-word}
+  .note{margin-top:10px;font-size:12px;border-radius:8px;padding:8px 11px;display:none}
+  .note.show{display:block}
+  .note.err{background:var(--red-soft);color:var(--red);border:1px solid #f3c7c7}
+  .note.ok{background:var(--green-soft);color:var(--green);border:1px solid #cfe6d4}
+  .full{grid-column:1/-1}
+  .muted{color:var(--muted)}
+  code{background:#f1f5f9;border-radius:4px;padding:1px 4px;font-size:11.5px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Payroll Generation &mdash; Load Test Control Panel</h1>
+  <p>Choose the BOMA list, payment cycles and load count, then run Locust headless against the payroll API.</p>
+  <div class="env" id="envStrip"></div>
+</header>
+
+<main>
+  <div>
+    <section>
+      <div class="head">
+        <h2>1 &middot; BOMA list</h2>
+        <span class="meta" id="listMeta"></span>
+      </div>
+      <p class="hint">Use the CSV already in the project, or upload a new one. The list feeds both the picker below and the run.</p>
+      <div class="file">
+        <span class="name" id="listName">payroll_data.csv</span>
+        <span class="meta" id="listCounts"></span>
+        <span style="flex:1"></span>
+        <label class="btn" for="csvInput">Upload CSV</label>
+        <input id="csvInput" type="file" accept=".csv,text/csv" hidden>
+        <a class="btn" href="/api/bomas/export" id="exportBtn">Download CSV</a>
+        <button class="btn" id="resetBtn" type="button">Use default</button>
+      </div>
+      <div class="note" id="listNote"></div>
+    </section>
+
+    <section>
+      <div class="head">
+        <h2>2 &middot; BOMA selection</h2>
+        <div class="switch" id="bomaMode">
+          <button type="button" data-mode="single">Single</button>
+          <button type="button" data-mode="multiple" class="on">Multiple</button>
+        </div>
+      </div>
+      <p class="hint">Single picks one BOMA; Multiple runs any number of them from the same list.</p>
+
+      <div id="bomaSingleWrap" style="display:none">
+        <div class="field">
+          <label class="field" for="bomaSingle">BOMA</label>
+          <select id="bomaSingle"></select>
+        </div>
+      </div>
+
+      <div id="bomaMultiWrap">
+        <div class="toolbar">
+          <input type="text" id="search" placeholder="Filter by BOMA, payam or county" style="flex:1;min-width:160px">
+          <button class="btn small" type="button" id="selectAll">Select all</button>
+          <button class="btn small" type="button" id="selectNone">Clear</button>
+        </div>
+        <div class="list" id="bomaList"></div>
+        <p class="hint" style="margin:8px 0 0"><b id="selCount">0</b> BOMA selected &middot; jobs run = <b id="jobPreview">0</b></p>
+      </div>
+    </section>
+
+    <section>
+      <div class="head">
+        <h2>3 &middot; Payment cycle</h2>
+        <div class="switch" id="cycleMode">
+          <button type="button" data-mode="single">Single</button>
+          <button type="button" data-mode="multiple" class="on">Multiple</button>
+        </div>
+      </div>
+      <p class="hint">Single sends one cycle in <code>paymentCycles</code>; Multiple sends the whole selection in the same request.</p>
+
+      <div id="cycleSingleWrap" style="display:none">
+        <div class="field">
+          <label class="field" for="cycleSingle">Payment cycle</label>
+          <select id="cycleSingle"></select>
+        </div>
+      </div>
+
+      <div id="cycleMultiWrap">
+        <div class="cycles" id="cycleList"></div>
+        <div class="toolbar" style="margin:8px 0 0">
+          <button class="btn small" type="button" id="cycleAll">All cycles</button>
+          <button class="btn small" type="button" id="cycleNone">Clear</button>
+          <span class="meta" style="align-self:center"><b id="cycleCount">0</b> selected</span>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="head"><h2>4 &middot; Load</h2></div>
+      <p class="hint">Number of loads = concurrent payroll jobs submitted, one per BOMA record.</p>
+      <div class="row c2">
+        <div class="field">
+          <label class="field" for="loads">Number of loads</label>
+          <input type="number" id="loads" min="1" max="500" step="1" value="5">
+        </div>
+        <div class="field">
+          <label class="field" for="ramp">Ramp-up (users / second)</label>
+          <input type="number" id="ramp" min="0.1" max="500" step="0.5" value="1">
+        </div>
+      </div>
+      <div class="row c2">
+        <div class="field">
+          <label class="field" for="pollInterval">Status poll interval (s)</label>
+          <input type="number" id="pollInterval" min="0.2" max="300" step="0.5" value="5">
+        </div>
+        <div class="field">
+          <label class="field" for="maxWait">Max wait per job (s)</label>
+          <input type="number" id="maxWait" min="10" max="21600" step="10" value="3600">
+        </div>
+      </div>
+      <div class="row c2">
+        <div class="field">
+          <label class="field" for="supportType">Support type</label>
+          <input type="text" id="supportType" value="ALL">
+        </div>
+        <div class="field">
+          <label class="field" for="isCombined" style="display:flex;gap:8px;align-items:center;margin-top:26px">
+            <input type="checkbox" id="isCombined" checked style="accent-color:var(--blue);margin:0">
+            <span>isCombined</span>
+          </label>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="runBtn" type="button">Start load test</button>
+        <button class="btn danger" id="stopBtn" type="button" disabled>Stop run</button>
+        <span class="meta" id="runHint"></span>
+      </div>
+      <div class="note" id="runNote"></div>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <div class="status">
+        <h2 style="margin:0">Run status</h2>
+        <span class="badge" id="stateBadge">idle</span>
+        <span class="meta" id="runId" style="margin-left:auto"></span>
+      </div>
+      <div class="bar"><i id="progress"></i></div>
+      <div class="kpis">
+        <div class="kpi"><div class="k">Jobs done</div><div class="v" id="kDone">0</div></div>
+        <div class="kpi"><div class="k">Download ready</div><div class="v" id="kReady">0</div></div>
+        <div class="kpi"><div class="k">Failed</div><div class="v" id="kFailed">0</div></div>
+        <div class="kpi"><div class="k">Elapsed</div><div class="v" id="kElapsed">0s</div></div>
+      </div>
+      <div class="scroll" style="max-height:280px">
+        <table>
+          <thead><tr><th>BOMA</th><th>Status</th><th>Outcome</th><th class="num">Submit</th><th class="num">Total</th></tr></thead>
+          <tbody id="resultRows"><tr><td colspan="5" class="muted" style="padding:18px;text-align:center">No run yet.</td></tr></tbody>
+        </table>
+      </div>
+      <div class="actions" style="margin-top:10px">
+        <a class="btn" href="#" id="downloadResults" style="display:none">Download results CSV</a>
+        <span class="meta" id="runScope"></span>
+      </div>
+      <pre class="log" id="runLog" style="display:none"></pre>
+    </section>
+  </div>
+</main>
+
+<script>
+const state = {
+  bomas: [],
+  cycles: [],
+  selected: new Set(),
+  selectedCycles: new Set(),
+  bomaMode: "multiple",
+  cycleMode: "multiple",
+  run: null,
+  polling: null,
+  query: ""
+};
+
+const $ = (id) => document.getElementById(id);
+
+function fmtSeconds(value) {
+  const total = Math.round(Number(value) || 0);
+  if (total < 60) return total + "s";
+  const m = Math.floor(total / 60), s = total % 60;
+  if (m < 60) return m + "m " + String(s).padStart(2, "0") + "s";
+  const h = Math.floor(m / 60);
+  return h + "h " + String(m % 60).padStart(2, "0") + "m";
+}
+
+function notice(el, text, kind) {
+  el.textContent = text || "";
+  el.className = "note" + (text ? " show " + (kind || "ok") : "");
+}
+
+function esc(text) {
+  return String(text == null ? "" : text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+/* ---------------- data loading ---------------- */
+async function loadConfig() {
+  const res = await fetch("/api/config");
+  const data = await res.json();
+  applyConfig(data);
+}
+
+function applyConfig(data) {
+  state.bomas = data.bomas || [];
+  state.cycles = data.cycles || [];
+
+  const list = data.active_list || {};
+  $("listName").textContent = list.file || "-";
+  $("listCounts").textContent = list.rows
+    ? list.rows + " BOMAs · " + list.states + " states · " + list.counties + " counties · " + list.payams + " payams"
+    : "empty";
+  $("listMeta").textContent = (list.is_default ? "project list" : "uploaded list");
+
+  if (!state.selected.size || state.selected.size > state.bomas.length) {
+    state.selected = new Set(state.bomas.slice(0, 1).map((b) => b.boma));
+  }
+  state.selected = new Set([...state.selected].filter((id) => state.bomas.some((b) => b.boma === id)));
+  if (!state.selected.size && state.bomas.length) state.selected.add(state.bomas[0].boma);
+
+  if (!state.selectedCycles.size) {
+    (state.cycles).forEach((c) => state.selectedCycles.add(c));
+  }
+
+  const api = data.api || {};
+  const strip = $("envStrip");
+  strip.innerHTML =
+    '<span>API host: ' + esc(api.host || "not set") + "</span>" +
+    (api.token_set ? '<span>API token configured</span>' : '<span class="bad">API token missing in .env</span>');
+
+  const d = data.defaults || {};
+  if (document.activeElement !== $("loads")) $("loads").value = d.loads ?? 5;
+  $("ramp").value = d.ramp ?? 1;
+  $("pollInterval").value = d.poll_interval ?? 5;
+  $("maxWait").value = d.max_wait ?? 3600;
+  $("supportType").value = d.support_type || "ALL";
+  $("isCombined").checked = d.is_combined !== false;
+
+  renderBomaPicker();
+  renderCycles();
+  updatePreview();
+
+  if (data.notice) notice($("listNote"), data.notice, "ok");
+  if (data.run) renderRun(data.run);
+}
+
+/* ---------------- BOMA picker ---------------- */
+function filteredBomas() {
+  const q = state.query.trim().toLowerCase();
+  if (!q) return state.bomas;
+  return state.bomas.filter((row) =>
+    [row.boma, row.payam, row.county, row.state, row.payrollType].join(" ").toLowerCase().includes(q)
+  );
+}
+
+function renderBomaPicker() {
+  const single = $("bomaSingle");
+  single.innerHTML = state.bomas
+    .map((row) => '<option value="' + esc(row.boma) + '">' + esc(row.boma) + " — payam " + esc(row.payam) + " (county " + esc(row.county) + ")</option>")
+    .join("");
+  if (state.selected.size === 1) single.value = [...state.selected][0];
+
+  const list = $("bomaList");
+  const rows = filteredBomas();
+
+  if (!rows.length) {
+    list.innerHTML = '<div class="empty">' + (state.bomas.length ? "No BOMA matches that filter." : "No BOMA list loaded.") + "</div>";
+    return;
+  }
+
+  let html = "", lastGroup = null;
+  rows.forEach((row) => {
+    const group = row.state + " / " + row.county + " / " + row.payam;
+    if (group !== lastGroup) {
+      html += '<div class="group">' + esc(group) + "</div>";
+      lastGroup = group;
+    }
+    html +=
+      '<label class="item"><input type="checkbox" data-boma="' + esc(row.boma) + '"' +
+      (state.selected.has(row.boma) ? " checked" : "") + ">" +
+      '<span class="b">' + esc(row.boma) + "</span>" +
+      '<span class="p">' + esc(row.payrollType) + "</span></label>";
+  });
+
+  list.innerHTML = html;
+  list.querySelectorAll("input[data-boma]").forEach((box) => {
+    box.addEventListener("change", () => {
+      if (box.checked) state.selected.add(box.dataset.boma);
+      else state.selected.delete(box.dataset.boma);
+      if (state.bomaMode === "single" && box.checked) {
+        state.selected = new Set([box.dataset.boma]);
+        renderBomaPicker();
+      }
+      updatePreview();
+    });
+  });
+}
+
+function selectedRows() {
+  return state.bomas.filter((row) => state.selected.has(row.boma));
+}
+
+function updatePreview() {
+  const cycles = [...state.selectedCycles].sort((a, b) => a - b);
+  const count = state.selected.size;
+  $("selCount").textContent = count;
+  $("jobPreview").textContent = Math.min(Number($("loads").value) || 0, count);
+  $("cycleCount").textContent = cycles.length;
+  $("runHint").textContent = count
+    ? count + " BOMA · " + cycles.length + " cycle(s) · " + (Number($("loads").value) || 0) + " loads"
+    : "Select at least one BOMA";
+}
+
+/* ---------------- cycles ---------------- */
+function renderCycles() {
+  $("cycleSingle").innerHTML = state.cycles
+    .map((c) => '<option value="' + c + '">Cycle ' + c + "</option>")
+    .join("");
+  if (state.selectedCycles.size === 1) $("cycleSingle").value = [...state.selectedCycles][0];
+
+  $("cycleList").innerHTML = state.cycles
+    .map((c) => '<button type="button" class="cycle' + (state.selectedCycles.has(c) ? " on" : "") +
+      '" data-cycle="' + c + '">' + c + "</button>")
+    .join("");
+
+  $("cycleList").querySelectorAll("button[data-cycle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const cycle = Number(btn.dataset.cycle);
+      if (state.cycleMode === "single") {
+        state.selectedCycles = new Set([cycle]);
+        renderCycles();
+      } else if (state.selectedCycles.has(cycle)) {
+        state.selectedCycles.delete(cycle);
+        btn.classList.remove("on");
+      } else {
+        state.selectedCycles.add(cycle);
+        btn.classList.add("on");
+      }
+      updatePreview();
+    });
+  });
+}
+
+/* ---------------- mode switches ---------------- */
+function bindModes() {
+  $("bomaMode").querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.bomaMode = btn.dataset.mode;
+      $("bomaMode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === btn));
+      $("bomaSingleWrap").style.display = state.bomaMode === "single" ? "" : "none";
+      $("bomaMultiWrap").style.display = state.bomaMode === "multiple" ? "" : "none";
+      if (state.bomaMode === "single") {
+        const first = [...state.selected][0] || (state.bomas[0] && state.bomas[0].boma);
+        state.selected = new Set(first ? [first] : []);
+        renderBomaPicker();
+      }
+      updatePreview();
+    });
+  });
+
+  $("cycleMode").querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.cycleMode = btn.dataset.mode;
+      $("cycleMode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === btn));
+      $("cycleSingleWrap").style.display = state.cycleMode === "single" ? "" : "none";
+      $("cycleMultiWrap").style.display = state.cycleMode === "multiple" ? "" : "none";
+      if (state.cycleMode === "single") {
+        const first = [...state.selectedCycles].sort((a, b) => a - b)[0] || state.cycles[0];
+        state.selectedCycles = new Set([first]);
+      }
+      renderCycles();
+      updatePreview();
+    });
+  });
+}
+
+/* ---------------- run control ---------------- */
+function payload() {
+  return {
+    boma_mode: state.bomaMode,
+    bomas: selectedRows().map((row) => row.boma),
+    cycle_mode: state.cycleMode,
+    cycles: [...state.selectedCycles].sort((a, b) => a - b),
+    loads: Number($("loads").value),
+    ramp: Number($("ramp").value),
+    poll_interval: Number($("pollInterval").value),
+    max_wait: Number($("maxWait").value),
+    support_type: $("supportType").value.trim(),
+    is_combined: $("isCombined").checked
+  };
+}
+
+async function startRun() {
+  notice($("runNote"), "", "err");
+  $("runBtn").disabled = true;
+
+  try {
+    const res = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload())
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      notice($("runNote"), data.error || "Could not start the run.", "err");
+      $("runBtn").disabled = false;
+      return;
+    }
+    notice($("runNote"), "Run " + data.id + " started with " + data.expected + " job(s).", "ok");
+    renderRun(data.run);
+    startPolling();
+  } catch (error) {
+    notice($("runNote"), "Request failed: " + error.message, "err");
+    $("runBtn").disabled = false;
+  }
+}
+
+async function stopRun() {
+  $("stopBtn").disabled = true;
+  const res = await fetch("/api/run/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  const data = await res.json();
+  if (res.ok) renderRun(data.run);
+  else notice($("runNote"), data.error || "Could not stop the run.", "err");
+}
+
+function startPolling() {
+  if (state.polling) return;
+  state.polling = setInterval(pollRun, 2000);
+}
+
+function stopPolling() {
+  if (state.polling) clearInterval(state.polling);
+  state.polling = null;
+}
+
+async function pollRun() {
+  const res = await fetch("/api/run");
+  const data = await res.json();
+  if (!data.run) { stopPolling(); return; }
+  renderRun(data.run);
+}
+
+/* ---------------- run rendering ---------------- */
+function renderRun(run) {
+  state.run = run;
+  const running = run.state === "running";
+
+  $("stateBadge").textContent = run.state;
+  $("stateBadge").className = "badge " + run.state;
+  $("runId").textContent = run.id;
+
+  const pct = run.expected ? Math.min(100, (run.done / run.expected) * 100) : 0;
+  $("progress").style.width = pct + "%";
+  $("progress").style.background = run.failed ? "var(--red)" : "var(--green)";
+
+  $("kDone").textContent = run.done + " / " + run.expected;
+  $("kReady").textContent = run.ready;
+  $("kFailed").textContent = run.failed;
+  $("kElapsed").textContent = fmtSeconds(run.elapsed_seconds);
+
+  const cfg = run.config || {};
+  $("runScope").textContent = [
+    (cfg.bomas || []).length + " BOMA",
+    "cycles " + (cfg.cycles || []).join(", "),
+    cfg.loads + " loads",
+    "poll " + cfg.poll_interval + "s"
+  ].join(" · ");
+
+  const body = $("resultRows");
+  if (!run.rows.length) {
+    body.innerHTML = '<tr><td colspan="5" class="muted" style="padding:18px;text-align:center">' +
+      (running ? "Waiting for the first result…" : "No results recorded.") + "</td></tr>";
+  } else {
+    body.innerHTML = run.rows.map((row) => {
+      const ready = row.result === "DOWNLOAD_READY";
+      const klass = ready ? "ok" : (running ? "wait" : "bad");
+      const artifacts = row.report_file
+        ? '<div class="muted" style="font-size:10.5px;margin-top:2px">' + esc(row.report_file) + "</div>"
+        : "";
+      return "<tr><td><b>" + esc(row.boma) + "</b>" + artifacts + "</td>" +
+        "<td>" + esc(row.status || "-") + "</td>" +
+        '<td><span class="pill ' + klass + '">' + esc(row.result || "-") + "</span></td>" +
+        '<td class="num">' + (Number(row.submission_seconds || 0) * 1000).toFixed(0) + " ms</td>" +
+        '<td class="num">' + Number(row.completion_seconds || 0).toFixed(1) + " s</td></tr>";
+    }).join("");
+  }
+
+  const logLines = run.log || [];
+  $("runLog").style.display = logLines.length ? "" : "none";
+  if (logLines.length) {
+    $("runLog").textContent = logLines.join("\n");
+    if (running) $("runLog").scrollTop = $("runLog").scrollHeight;
+  }
+
+  $("runBtn").disabled = running;
+  $("stopBtn").disabled = !running;
+  $("downloadResults").style.display = run.done ? "" : "none";
+  $("downloadResults").href = "/api/run/results.csv?id=" + encodeURIComponent(run.id);
+
+  if (running) startPolling();
+  else {
+    stopPolling();
+    if (run.state === "completed") notice($("runNote"), "Run finished: " + run.ready + " of " + run.expected + " job(s) download ready.", "ok");
+    if (run.state === "failed") notice($("runNote"), "Run ended early - see the log and results table.", "err");
+    if (run.state === "stopped") notice($("runNote"), "Run stopped with " + run.done + " of " + run.expected + " job(s) reported.", "ok");
+  }
+}
+
+/* ---------------- wiring ---------------- */
+function bindControls() {
+  $("search").addEventListener("input", (event) => {
+    state.query = event.target.value;
+    renderBomaPicker();
+  });
+
+  $("selectAll").addEventListener("click", () => {
+    filteredBomas().forEach((row) => state.selected.add(row.boma));
+    renderBomaPicker();
+    updatePreview();
+  });
+
+  $("selectNone").addEventListener("click", () => {
+    state.selected.clear();
+    renderBomaPicker();
+    updatePreview();
+  });
+
+  $("bomaSingle").addEventListener("change", (event) => {
+    state.selected = new Set([event.target.value]);
+    renderBomaPicker();
+    updatePreview();
+  });
+
+  $("cycleAll").addEventListener("click", () => {
+    state.selectedCycles = new Set(state.cycles);
+    renderCycles();
+    updatePreview();
+  });
+
+  $("cycleNone").addEventListener("click", () => {
+    state.selectedCycles.clear();
+    renderCycles();
+    updatePreview();
+  });
+
+  $("cycleSingle").addEventListener("change", (event) => {
+    state.selectedCycles = new Set([Number(event.target.value)]);
+    renderCycles();
+    updatePreview();
+  });
+
+  ["loads", "ramp", "pollInterval", "maxWait", "supportType"].forEach((id) => {
+    $(id).addEventListener("input", updatePreview);
+  });
+
+  $("runBtn").addEventListener("click", startRun);
+  $("stopBtn").addEventListener("click", stopRun);
+
+  $("csvInput").addEventListener("change", async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const form = new FormData();
+    form.append("file", file);
+    notice($("listNote"), "Uploading " + file.name + "…", "ok");
+
+    const res = await fetch("/api/bomas/upload", { method: "POST", body: form });
+    const data = await res.json();
+    event.target.value = "";
+
+    if (!res.ok) { notice($("listNote"), data.error || "Upload failed.", "err"); return; }
+    state.selected.clear();
+    applyConfig(data);
+  });
+
+  $("resetBtn").addEventListener("click", async () => {
+    const res = await fetch("/api/bomas/reset", { method: "POST" });
+    const data = await res.json();
+    state.selected.clear();
+    applyConfig(data);
+  });
+}
+
+bindModes();
+bindControls();
+loadConfig().then(() => startPolling());
+</script>
+</body>
+</html>

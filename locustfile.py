@@ -1,12 +1,12 @@
-
-import os
 import csv
+import os
 import time
 import uuid
+
 import gevent
 
-from gevent.queue import Queue, Empty
 from gevent.lock import Semaphore
+from gevent.queue import Queue, Empty
 
 from locust import HttpUser, task, between
 from locust.exception import StopUser
@@ -14,22 +14,70 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def env(name, default):
+    """Environment value, falling back to `default` when unset or blank."""
+    value = (os.getenv(name) or "").strip()
+    return value or default
+
+
+def env_bool(name, default):
+    value = (os.getenv(name) or "").strip().lower()
+    if not value:
+        return default
+    return value in ("1", "true", "yes", "on")
+
+
+def env_cycle_list(name, default):
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return list(default)
+
+    cycles = []
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            cycles.append(int(part))
+        except ValueError:
+            continue
+    return cycles or list(default)
+
+
 # Configuration
 TOKEN = os.getenv("API_TOKEN")
 
 SUBMIT_API = "/api/payroll/getPayroll"
 STATUS_API = "/api/payroll/getPayrollGenerationRequests"
 
-POLL_INTERVAL = 5
-MAX_WAIT_SECONDS = 3600
+POLL_INTERVAL = float(env("POLL_INTERVAL", "5"))
+MAX_WAIT_SECONDS = float(env("MAX_WAIT_SECONDS", "3600"))
 
-PAYMENT_CYCLES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-SUPPORT_TYPE = "ALL"
-IS_COMBINED = True
+PAYMENT_CYCLES = env_cycle_list("PAYMENT_CYCLES", range(1, 25))
+SUPPORT_TYPE = env("SUPPORT_TYPE", "ALL")
+IS_COMBINED = env_bool("IS_COMBINED", True)
 
-RESULT_FILE = "reports/payroll_results.csv"
+BOMA_CSV = env("BOMA_CSV", "payroll_data.csv")
+RESULT_FILE = env("RESULT_FILE", "reports/payroll_results.csv")
+RUN_ID = env("RUN_ID", "")
+JOB_LIMIT = int(env("JOB_LIMIT", "0"))
 
 FAILED_STATUSES = {"FAILED", "ERROR", "REJECTED"}
+
+RESULT_FIELDS = (
+    "run_id",
+    "boma",
+    "client_request_id",
+    "server_request_id",
+    "submission_seconds",
+    "completion_seconds",
+    "queue_wait_seconds",
+    "status",
+    "report_file",
+    "bin_file",
+    "result",
+)
 
 jobs = Queue()
 result_lock = Semaphore()
@@ -37,35 +85,64 @@ result_lock = Semaphore()
 # Load CSV once
 REQUIRED_COLUMNS = ("state", "county", "payam", "boma", "payrollType")
 skip_count = 0
+records = []
 
-with open("payroll_data.csv", newline="", encoding="utf-8-sig") as f:
+with open(BOMA_CSV, newline="", encoding="utf-8-sig") as f:
     for row in csv.DictReader(f):
-        if not all((row.get(column) or "").strip() for column in REQUIRED_COLUMNS):
+        record = {
+            (key or "").strip(): (value or "").strip()
+            for key, value in row.items()
+            if key
+        }
+        if not all(record.get(column) for column in REQUIRED_COLUMNS):
             skip_count += 1
             continue
 
-        jobs.put(row)
+        records.append(record)
 
-print(f"Loaded {jobs.qsize()} BOMA records (skipped {skip_count} incomplete rows)")
+# Keep the first JOB_LIMIT records, i.e. the order the rows were selected.
+if JOB_LIMIT > 0:
+    records = records[:JOB_LIMIT]
+
+for record in records:
+    jobs.put(record)
+
+print(f"Loaded {jobs.qsize()} BOMA records from {BOMA_CSV} (skipped {skip_count} incomplete rows)")
+print(
+    f"paymentCycles={PAYMENT_CYCLES} supportType={SUPPORT_TYPE} "
+    f"isCombined={IS_COMBINED} poll={POLL_INTERVAL}s maxWait={MAX_WAIT_SECONDS}s "
+    f"run_id={RUN_ID or '-'}"
+)
 
 
 def save_result(data):
+    """Append one result row, keeping the CSV header stable across layout changes."""
 
-    os.makedirs("reports", exist_ok=True)
+    directory = os.path.dirname(RESULT_FILE)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+
+    row = {field: data.get(field, "") for field in RESULT_FIELDS}
 
     with result_lock:
-        exists = os.path.exists(RESULT_FILE)
+        existing = []
 
-        with open(RESULT_FILE, "a", newline="") as f:
-            writer = csv.DictWriter(
-                f,
-                fieldnames=list(data.keys())
-            )
+        if os.path.exists(RESULT_FILE):
+            with open(RESULT_FILE, newline="", encoding="utf-8-sig") as f:
+                for old in csv.DictReader(f):
+                    existing.append({
+                        (key or "").strip(): (value or "")
+                        for key, value in old.items()
+                        if key
+                    })
 
-            if not exists:
-                writer.writeheader()
+        existing.append(row)
 
-            writer.writerow(data)
+        with open(RESULT_FILE, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=list(RESULT_FIELDS))
+            writer.writeheader()
+            for old in existing:
+                writer.writerow({field: old.get(field, "") for field in RESULT_FIELDS})
 
 
 class PayrollLoadTest(HttpUser):
@@ -112,6 +189,7 @@ class PayrollLoadTest(HttpUser):
         }
 
         result = {
+            "run_id": RUN_ID,
             "boma": job["boma"],
             "client_request_id": client_request_id,
             "server_request_id": "",

@@ -1,0 +1,4 @@
+[2026-12-03 16:36:06,814] Jahid/INFO/locust.main: Starting Locust 2.47.0
+[2026-12-03 16:36:06,816] Jahid/INFO/locust.main: Run time limit set to 3900 seconds
+[2026-12-03 16:36:06,817] Jahid/INFO/locust.runners: Ramping to 1 users at a rate of 1.00 per second
+[2026-12-03 16:36:06,817] Jahid/INFO/locust.runners: All users spawned: {"PayrollLoadTest": 1} (1 total users)
