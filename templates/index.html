@@ -3,119 +3,203 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
 <title>Payroll Load Test - Control Panel</title>
 <style>
   :root{
-    --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --bg:#f5f7fa;
-    --blue:#1f4e79; --blue-soft:#eef4fb; --green:#1a7f37; --green-soft:#e8f6ec;
-    --red:#c62828; --red-soft:#fdecec; --amber:#b26a00; --amber-soft:#fff5e5;
+    --ink:#0b1220; --ink2:#334155; --muted:#6b7a90; --line:#e3e8ef; --bg:#f4f6fa;
+    --brand:#2a5bd7; --brand-ink:#1d47ab; --brand-soft:#eaf0fe;
+    --green:#12805c; --green-soft:#e6f6ef;
+    --red:#c0362c; --red-soft:#fdecea;
+    --amber:#9a6400; --amber-soft:#fff4e0;
+    --radius:14px;
+    --shadow:0 1px 2px rgba(16,24,40,.04), 0 10px 26px -16px rgba(16,24,40,.28);
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
-    font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-  header{background:#0f172a;color:#e2e8f0;padding:22px 28px}
-  header h1{margin:0;font-size:20px;letter-spacing:-.2px;color:#fff}
-  header p{margin:4px 0 0;font-size:12.5px;color:#94a3b8}
-  header .env{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px}
-  header .env span{background:#1e293b;border:1px solid #334155;border-radius:999px;padding:2px 10px;color:#cbd5e1}
-  header .env span.bad{background:#3b1d1d;border-color:#7f1d1d;color:#fca5a5}
-  main{max-width:1180px;margin:0 auto;padding:20px 20px 60px;display:grid;
-    grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:18px;align-items:start}
-  @media (max-width:1000px){main{grid-template-columns:1fr}}
-  section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:18px}
-  section h2{margin:0 0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.7px;color:#475569}
-  section .hint{margin:0 0 12px;font-size:12px;color:var(--muted)}
-  label.field{display:block;font-size:12px;color:#475569;margin-bottom:5px;font-weight:600}
-  input[type=text],input[type=number],select{width:100%;padding:8px 10px;border:1px solid var(--line);
-    border-radius:8px;font:inherit;font-size:13.5px;background:#fff;color:var(--ink)}
-  input[type=number]{font-variant-numeric:tabular-nums}
-  input:focus,select:focus{outline:2px solid #bfd7ee;border-color:#93b8d8}
+    font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased}
+
+  /* ---------- header ---------- */
+  header{position:sticky;top:0;z-index:30;color:#dbe3ef;
+    background:linear-gradient(115deg,#0b1220 0%,#16243d 55%,#1b3055 100%);
+    box-shadow:0 1px 0 rgba(255,255,255,.07),0 10px 24px -18px rgba(11,18,32,.9)}
+  .hrow{max-width:1240px;margin:0 auto;padding:14px 22px;display:flex;gap:14px 20px;
+    align-items:center;justify-content:space-between;flex-wrap:wrap}
+  header h1{margin:0;font-size:18px;letter-spacing:-.25px;color:#fff}
+  header p{margin:2px 0 0;font-size:12px;color:#93a4bd}
+  .env{display:flex;gap:7px;flex-wrap:wrap;font-size:11.5px}
+  .env span{background:rgba(148,163,184,.12);border:1px solid rgba(148,163,184,.28);
+    border-radius:999px;padding:3px 10px;color:#cfdae8;max-width:330px;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .env span.bad{background:rgba(220,38,38,.18);border-color:rgba(248,113,113,.45);color:#fca5a5}
+
+  /* ---------- layout ---------- */
+  main{max-width:1240px;margin:0 auto;padding:20px 20px 64px;display:grid;
+    grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);gap:18px;align-items:start}
+  .col-right{position:sticky;top:92px;display:flex;flex-direction:column;gap:18px}
+  @media (max-width:1020px){
+    main{grid-template-columns:minmax(0,1fr)}
+    .col-right{position:static;top:auto}
+  }
+  .col-left,.col-right{min-width:0}
+
+  /* ---------- cards ---------- */
+  .card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);
+    padding:16px 18px;box-shadow:var(--shadow);min-width:0}
+  .col-left > .card + .card{margin-top:16px}
+  .step{display:flex;align-items:center;gap:9px;min-width:0}
+  .step .n{flex:0 0 auto;width:22px;height:22px;border-radius:7px;background:var(--brand-soft);
+    color:var(--brand-ink);font-size:11.5px;font-weight:800;display:grid;place-items:center}
+  .step h2{margin:0;font-size:12.5px;text-transform:uppercase;letter-spacing:.75px;color:#46566d}
+  .head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;flex-wrap:wrap}
+  .hint{margin:0 0 12px;font-size:12px;color:var(--muted)}
+  .meta{font-size:12px;color:var(--muted)}
+  .meta b{color:var(--ink2)}
+  .muted{color:var(--muted)}
+  code{background:#f1f5f9;border-radius:5px;padding:1px 5px;font-size:11.5px}
+
+  /* ---------- form ---------- */
   .row{display:grid;gap:10px}
   .row.c2{grid-template-columns:1fr 1fr}
-  .row.c3{grid-template-columns:1fr 1fr 1fr}
+  @media (max-width:520px){.row.c2{grid-template-columns:1fr}}
   .field{margin-bottom:12px}
-  .switch{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#f8fafc}
-  .switch button{border:0;background:transparent;padding:6px 14px;font:inherit;font-size:12.5px;
-    color:#475569;cursor:pointer;font-weight:600}
-  .switch button.on{background:var(--blue);color:#fff}
-  .head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
-  .meta{font-size:12px;color:var(--muted)}
-  .meta b{color:var(--ink)}
-  .file{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px dashed #cbd5e1;
-    border-radius:9px;background:#f8fafc;font-size:12.5px}
-  .file .name{font-weight:600;color:var(--ink);word-break:break-all}
-  .btn{border:1px solid var(--line);background:#fff;color:#334155;border-radius:8px;padding:7px 13px;
-    font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
-  .btn:hover{background:#f1f5f9}
-  .btn.primary{background:var(--green);border-color:var(--green);color:#fff}
-  .btn.primary:hover{background:#166a2d}
-  .btn.danger{background:#fff;border-color:#f3c7c7;color:var(--red)}
+  label.field{display:block;font-size:12px;color:#46566d;margin-bottom:5px;font-weight:600}
+  input[type=text],input[type=number],select{width:100%;height:36px;padding:0 10px;
+    border:1px solid var(--line);border-radius:9px;font:inherit;font-size:13.5px;
+    background:#fff;color:var(--ink);transition:border-color .15s,box-shadow .15s}
+  input[type=number]{font-variant-numeric:tabular-nums}
+  input:focus,select:focus{outline:none;border-color:#9db9ea;box-shadow:0 0 0 3px rgba(42,91,215,.14)}
+
+  .switch{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#f4f6fa;padding:2px;gap:2px}
+  .switch button{border:0;background:transparent;padding:5px 13px;font:inherit;font-size:12.5px;
+    color:#5b6b81;cursor:pointer;font-weight:600;border-radius:8px;transition:background .15s,color .15s}
+  .switch button:hover{color:var(--ink)}
+  .switch button.on{background:#fff;color:var(--brand-ink);box-shadow:0 1px 2px rgba(16,24,40,.14)}
+
+  /* ---------- buttons ---------- */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;
+    border:1px solid var(--line);background:#fff;color:#334155;border-radius:9px;padding:0 13px;
+    font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;
+    text-decoration:none;transition:background .15s,border-color .15s,box-shadow .15s}
+  .btn:hover{background:#f4f7fb;border-color:#d5dee9}
+  .btn:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+  .btn.primary{background:var(--brand);border-color:var(--brand);color:#fff;
+    box-shadow:0 1px 2px rgba(42,91,215,.35)}
+  .btn.primary:hover{background:var(--brand-ink);border-color:var(--brand-ink)}
+  .btn.danger{background:#fff;border-color:#f0c9c5;color:var(--red)}
   .btn.danger:hover{background:var(--red-soft)}
-  .btn:disabled{opacity:.5;cursor:not-allowed}
-  .btn.small{padding:4px 9px;font-size:11.5px}
+  .btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+  .btn.small{height:28px;padding:0 9px;font-size:11.5px;border-radius:7px}
   .toolbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
-  .list{border:1px solid var(--line);border-radius:9px;max-height:250px;overflow:auto;background:#fff}
-  .list .group{position:sticky;top:0;background:#eef2f7;font-size:10.5px;letter-spacing:.5px;
-    text-transform:uppercase;color:#475569;padding:4px 10px;border-bottom:1px solid var(--line)}
-  .item{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid #f1f5f9;
+
+  /* ---------- boma picker ---------- */
+  .file{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:10px 12px;
+    border:1px dashed #cfd8e3;border-radius:10px;background:#f8fafc;font-size:12.5px}
+  .file .name{font-weight:600;color:var(--ink);word-break:break-all}
+  .list{border:1px solid var(--line);border-radius:10px;max-height:252px;overflow:auto;background:#fff}
+  .list .group{position:sticky;top:0;z-index:1;background:#eef2f8;font-size:10px;letter-spacing:.6px;
+    text-transform:uppercase;color:#5b6b81;padding:4px 10px;border-bottom:1px solid var(--line)}
+  .item{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid #f2f5f9;
     font-size:12.5px;cursor:pointer}
   .item:hover{background:#f8fafc}
-  .item input{accent-color:var(--blue);margin:0}
+  .item:has(input:checked){background:#f3f7ff}
+  .item input{accent-color:var(--brand);margin:0;width:14px;height:14px}
   .item .b{font-weight:600;font-variant-numeric:tabular-nums}
   .item .p{color:var(--muted);margin-left:auto;font-size:11.5px;text-align:right}
   .empty{padding:18px;text-align:center;color:var(--muted);font-size:12.5px}
+
   .cycles{display:flex;flex-wrap:wrap;gap:6px}
-  .cycle{border:1px solid var(--line);border-radius:7px;background:#fff;min-width:38px;
-    padding:5px 0;font:inherit;font-size:12.5px;font-variant-numeric:tabular-nums;color:#334155;
-    cursor:pointer;font-weight:600}
-  .cycle.on{background:var(--blue);border-color:var(--blue);color:#fff}
-  .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px}
-  .status{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-  .badge{font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;
-    padding:3px 10px;border-radius:999px;background:#eef2f7;color:#334155}
-  .badge.running{background:var(--blue-soft);color:var(--blue)}
-  .badge.completed{background:var(--green-soft);color:var(--green)}
-  .badge.failed{background:var(--red-soft);color:var(--red)}
-  .badge.stopped{background:var(--amber-soft);color:var(--amber)}
-  .bar{height:8px;border-radius:999px;background:#eef2f7;overflow:hidden;margin:6px 0 10px}
-  .bar i{display:block;height:100%;width:0;background:var(--green);transition:width .4s ease}
-  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
-  .kpi{border:1px solid var(--line);border-radius:9px;padding:7px 9px}
-  .kpi .k{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
-  .kpi .v{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
-  table{width:100%;border-collapse:collapse;font-size:12.5px}
-  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #f1f5f9;vertical-align:top}
-  th{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);background:#fafbfc}
-  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-  .scroll{max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:9px}
-  .pill{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
-  .pill.ok{background:var(--green-soft);color:var(--green)}
-  .pill.bad{background:var(--red-soft);color:var(--red)}
-  .pill.wait{background:var(--amber-soft);color:var(--amber)}
-  pre.log{margin:10px 0 0;background:#0f172a;color:#cbd5e1;border-radius:9px;padding:10px 12px;
-    font:11.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:180px;overflow:auto;
-    white-space:pre-wrap;word-break:break-word}
-  .note{margin-top:10px;font-size:12px;border-radius:8px;padding:8px 11px;display:none}
+  .cycle{border:1px solid var(--line);border-radius:8px;background:#fff;min-width:38px;height:30px;
+    padding:0 10px;font:inherit;font-size:12.5px;font-variant-numeric:tabular-nums;color:#334155;
+    cursor:pointer;font-weight:600;transition:background .12s,color .12s,border-color .12s}
+  .cycle:hover{border-color:#c3d2e6}
+  .cycle.on{background:var(--brand);border-color:var(--brand);color:#fff}
+  .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+
+  .note{margin-top:10px;font-size:12px;border-radius:9px;padding:8px 11px;display:none;line-height:1.45}
   .note.show{display:block}
   .note.err{background:var(--red-soft);color:var(--red);border:1px solid #f3c7c7}
   .note.ok{background:var(--green-soft);color:var(--green);border:1px solid #cfe6d4}
-  .full{grid-column:1/-1}
-  .muted{color:var(--muted)}
-  code{background:#f1f5f9;border-radius:4px;padding:1px 4px;font-size:11.5px}
+
+  /* ---------- run panel ---------- */
+  .status{display:flex;align-items:center;gap:9px;margin-bottom:10px;flex-wrap:wrap}
+  .badge{font-size:10.5px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;
+    padding:3px 10px;border-radius:999px;background:#eef2f7;color:#3c4b60}
+  .badge.running{background:var(--brand-soft);color:var(--brand-ink)}
+  .badge.running::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;
+    background:currentColor;margin-right:6px;vertical-align:1px;animation:pulse 1.3s ease-in-out infinite}
+  .badge.completed{background:var(--green-soft);color:var(--green)}
+  .badge.failed{background:var(--red-soft);color:var(--red)}
+  .badge.stopped{background:var(--amber-soft);color:var(--amber)}
+  @keyframes pulse{50%{opacity:.25}}
+  .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px}
+
+  .progress{display:flex;align-items:center;gap:10px;margin:0 0 12px}
+  .bar{flex:1;height:8px;border-radius:999px;background:#e9eef5;overflow:hidden}
+  .bar i{display:block;height:100%;width:0;background:var(--green);transition:width .45s ease}
+  .pct{font-size:11.5px;font-weight:700;color:var(--ink2);font-variant-numeric:tabular-nums;min-width:34px;text-align:right}
+
+  .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:14px}
+  @media (min-width:560px){.kpis{grid-template-columns:repeat(4,1fr)}}
+  .kpi{border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:#fcfdff}
+  .kpi .k{font-size:9.5px;text-transform:uppercase;letter-spacing:.55px;color:var(--muted);font-weight:700}
+  .kpi .v{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.2px}
+
+  .results-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 7px;flex-wrap:wrap}
+  .sub{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:#46566d}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#f6f8fb}
+  .seg button{border:0;background:transparent;font:inherit;font-size:11px;font-weight:600;color:#5b6b81;
+    padding:4px 9px;cursor:pointer}
+  .seg button + button{border-left:1px solid var(--line)}
+  .seg button b{font-weight:700;color:var(--ink2);font-variant-numeric:tabular-nums}
+  .seg button.on{background:#fff;color:var(--brand-ink);box-shadow:inset 0 1px 2px rgba(16,24,40,.07)}
+
+  .scroll{max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:6px 9px;border-bottom:1px solid #f2f5f9;vertical-align:top}
+  th{font-size:10px;text-transform:uppercase;letter-spacing:.55px;color:var(--muted);
+    background:#f8fafc;position:sticky;top:0;z-index:1;box-shadow:inset 0 -1px 0 var(--line)}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  tr.pending td{color:var(--muted)}
+  .file-name{font-size:10.5px;color:var(--muted);margin-top:2px;word-break:break-all}
+  .empty-cell{padding:20px;text-align:center;color:var(--muted)}
+
+  .pill{font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;
+    display:inline-block}
+  .pill.ok{background:var(--green-soft);color:var(--green)}
+  .pill.bad{background:var(--red-soft);color:var(--red)}
+  .pill.wait{background:var(--amber-soft);color:var(--amber)}
+  .pill.idle{background:#eef2f7;color:#5b6b81}
+
+  .logbox{margin-top:12px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0f172a}
+  .logbox summary{cursor:pointer;padding:7px 11px;font-size:11.5px;font-weight:600;color:#aebdd2;
+    background:#131c2c;list-style:none}
+  .logbox summary::-webkit-details-marker{display:none}
+  .logbox summary::before{content:"▸ ";color:#7d8ea6}
+  .logbox[open] summary::before{content:"▾ "}
+  pre.log{margin:0;background:#0f172a;color:#c7d3e3;padding:9px 12px;max-height:190px;overflow:auto;
+    font:11.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+  noscript p{margin:20px;padding:12px;background:var(--red-soft);color:var(--red);border-radius:10px}
 </style>
 </head>
 <body>
 <header>
-  <h1>Payroll Generation &mdash; Load Test Control Panel</h1>
-  <p>Choose the BOMA list, payment cycles and load count, then run Locust headless against the payroll API.</p>
-  <div class="env" id="envStrip"></div>
+  <div class="hrow">
+    <div>
+      <h1>Payroll generation &middot; load test</h1>
+      <p>Pick the BOMA list, payment cycles and load count, then run Locust headless against the payroll API.</p>
+    </div>
+    <div class="env" id="envStrip"></div>
+  </div>
 </header>
+<noscript><p>This control panel needs JavaScript to run the load test.</p></noscript>
 
 <main>
-  <div>
-    <section>
+  <div class="col-left">
+    <section class="card">
       <div class="head">
-        <h2>1 &middot; BOMA list</h2>
+        <div class="step"><span class="n">1</span><h2>BOMA list</h2></div>
         <span class="meta" id="listMeta"></span>
       </div>
       <p class="hint">Use the CSV already in the project, or upload a new one. The list feeds both the picker below and the run.</p>
@@ -131,9 +215,9 @@
       <div class="note" id="listNote"></div>
     </section>
 
-    <section>
+    <section class="card">
       <div class="head">
-        <h2>2 &middot; BOMA selection</h2>
+        <div class="step"><span class="n">2</span><h2>BOMA selection</h2></div>
         <div class="switch" id="bomaMode">
           <button type="button" data-mode="single">Single</button>
           <button type="button" data-mode="multiple" class="on">Multiple</button>
@@ -159,9 +243,9 @@
       </div>
     </section>
 
-    <section>
+    <section class="card">
       <div class="head">
-        <h2>3 &middot; Payment cycle</h2>
+        <div class="step"><span class="n">3</span><h2>Payment cycle</h2></div>
         <div class="switch" id="cycleMode">
           <button type="button" data-mode="single">Single</button>
           <button type="button" data-mode="multiple" class="on">Multiple</button>
@@ -178,7 +262,7 @@
 
       <div id="cycleMultiWrap">
         <div class="cycles" id="cycleList"></div>
-        <div class="toolbar" style="margin:8px 0 0">
+        <div class="toolbar" style="margin:9px 0 0">
           <button class="btn small" type="button" id="cycleAll">All cycles</button>
           <button class="btn small" type="button" id="cycleNone">Clear</button>
           <span class="meta" style="align-self:center"><b id="cycleCount">0</b> selected</span>
@@ -186,8 +270,8 @@
       </div>
     </section>
 
-    <section>
-      <div class="head"><h2>4 &middot; Load</h2></div>
+    <section class="card">
+      <div class="head"><div class="step"><span class="n">4</span><h2>Load</h2></div></div>
       <p class="hint">Number of loads = concurrent payroll jobs submitted, one per BOMA record.</p>
       <div class="row c2">
         <div class="field">
@@ -215,9 +299,9 @@
           <input type="text" id="supportType" value="ALL">
         </div>
         <div class="field">
-          <label class="field" for="isCombined" style="display:flex;gap:8px;align-items:center;margin-top:26px">
-            <input type="checkbox" id="isCombined" checked style="accent-color:var(--blue);margin:0">
-            <span>isCombined</span>
+          <label class="field" for="isCombined" style="display:flex;gap:8px;align-items:center;height:36px;margin-top:19px">
+            <input type="checkbox" id="isCombined" checked style="accent-color:var(--brand);width:15px;height:15px;margin:0">
+            <span style="font-size:13px;color:var(--ink2)">isCombined</span>
           </label>
         </div>
       </div>
@@ -230,33 +314,48 @@
     </section>
   </div>
 
-  <div>
-    <section>
+  <aside class="col-right">
+    <section class="card" aria-live="polite">
       <div class="status">
-        <h2 style="margin:0">Run status</h2>
+        <div class="step"><span class="n">5</span><h2>Run status</h2></div>
         <span class="badge" id="stateBadge">idle</span>
-        <span class="meta" id="runId" style="margin-left:auto"></span>
+        <span class="meta mono" id="runId" style="margin-left:auto"></span>
       </div>
-      <div class="bar"><i id="progress"></i></div>
+      <div class="progress">
+        <div class="bar"><i id="progress"></i></div>
+        <span class="pct" id="progressPct">0%</span>
+      </div>
       <div class="kpis">
         <div class="kpi"><div class="k">Jobs done</div><div class="v" id="kDone">0</div></div>
         <div class="kpi"><div class="k">Download ready</div><div class="v" id="kReady">0</div></div>
         <div class="kpi"><div class="k">Failed</div><div class="v" id="kFailed">0</div></div>
         <div class="kpi"><div class="k">Elapsed</div><div class="v" id="kElapsed">0s</div></div>
       </div>
-      <div class="scroll" style="max-height:280px">
+
+      <div class="results-head">
+        <h3 class="sub">Results</h3>
+        <div class="seg" id="resultFilter">
+          <button type="button" data-filter="all" class="on">All <b id="cAll">0</b></button>
+          <button type="button" data-filter="ready">Ready <b id="cReady">0</b></button>
+          <button type="button" data-filter="failed">Failed <b id="cFailed">0</b></button>
+        </div>
+      </div>
+      <div class="scroll">
         <table>
           <thead><tr><th>BOMA</th><th>Status</th><th>Outcome</th><th class="num">Submit</th><th class="num">Total</th></tr></thead>
-          <tbody id="resultRows"><tr><td colspan="5" class="muted" style="padding:18px;text-align:center">No run yet.</td></tr></tbody>
+          <tbody id="resultRows"><tr><td colspan="5" class="empty-cell">No run yet.</td></tr></tbody>
         </table>
       </div>
       <div class="actions" style="margin-top:10px">
         <a class="btn" href="#" id="downloadResults" style="display:none">Download results CSV</a>
         <span class="meta" id="runScope"></span>
       </div>
-      <pre class="log" id="runLog" style="display:none"></pre>
+      <details class="logbox" id="logBox" style="display:none">
+        <summary>Locust log <span class="meta" id="logCount"></span></summary>
+        <pre class="log" id="runLog"></pre>
+      </details>
     </section>
-  </div>
+  </aside>
 </main>
 
 <script>
@@ -267,8 +366,10 @@ const state = {
   selectedCycles: new Set(),
   bomaMode: "multiple",
   cycleMode: "multiple",
+  resultFilter: "all",
   run: null,
   polling: null,
+  busy: false,
   query: ""
 };
 
@@ -292,6 +393,16 @@ function esc(text) {
   return String(text == null ? "" : text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+function isRunning() {
+  return !!(state.run && state.run.state === "running");
+}
+
+function syncRunButtons() {
+  const ready = state.selected.size > 0 && state.selectedCycles.size > 0;
+  $("runBtn").disabled = isRunning() || state.busy || !ready;
+  $("stopBtn").disabled = !isRunning();
+}
+
 /* ---------------- data loading ---------------- */
 async function loadConfig() {
   const res = await fetch("/api/config");
@@ -308,7 +419,7 @@ function applyConfig(data) {
   $("listCounts").textContent = list.rows
     ? list.rows + " BOMAs · " + list.states + " states · " + list.counties + " counties · " + list.payams + " payams"
     : "empty";
-  $("listMeta").textContent = (list.is_default ? "project list" : "uploaded list");
+  $("listMeta").textContent = list.is_default ? "project list" : "uploaded list";
 
   if (!state.selected.size || state.selected.size > state.bomas.length) {
     state.selected = new Set(state.bomas.slice(0, 1).map((b) => b.boma));
@@ -323,14 +434,14 @@ function applyConfig(data) {
   const api = data.api || {};
   const strip = $("envStrip");
   strip.innerHTML =
-    '<span>API host: ' + esc(api.host || "not set") + "</span>" +
-    (api.token_set ? '<span>API token configured</span>' : '<span class="bad">API token missing in .env</span>');
+    '<span title="' + esc(api.host || "") + '">API host: ' + esc(api.host || "not set") + "</span>" +
+    (api.token_set ? "<span>API token configured</span>" : '<span class="bad">API token missing in .env</span>');
 
   const d = data.defaults || {};
-  if (document.activeElement !== $("loads")) $("loads").value = d.loads ?? 5;
-  $("ramp").value = d.ramp ?? 1;
-  $("pollInterval").value = d.poll_interval ?? 5;
-  $("maxWait").value = d.max_wait ?? 3600;
+  if (document.activeElement !== $("loads")) $("loads").value = d.loads != null ? d.loads : 5;
+  $("ramp").value = d.ramp != null ? d.ramp : 1;
+  $("pollInterval").value = d.poll_interval != null ? d.poll_interval : 5;
+  $("maxWait").value = d.max_wait != null ? d.max_wait : 3600;
   $("supportType").value = d.support_type || "ALL";
   $("isCombined").checked = d.is_combined !== false;
 
@@ -401,12 +512,17 @@ function selectedRows() {
 function updatePreview() {
   const cycles = [...state.selectedCycles].sort((a, b) => a - b);
   const count = state.selected.size;
+  const loads = Number($("loads").value) || 0;
   $("selCount").textContent = count;
-  $("jobPreview").textContent = Math.min(Number($("loads").value) || 0, count);
+  $("jobPreview").textContent = Math.min(loads, count);
   $("cycleCount").textContent = cycles.length;
-  $("runHint").textContent = count
-    ? count + " BOMA · " + cycles.length + " cycle(s) · " + (Number($("loads").value) || 0) + " loads"
-    : "Select at least one BOMA";
+  $("runHint").textContent = !count
+    ? "Select at least one BOMA"
+    : !cycles.length
+      ? "Select at least one payment cycle"
+      : count + " BOMA · " + cycles.length + " cycle(s) · " + loads + " loads";
+  syncRunButtons();
+  if (state.run) renderResults(state.run);
 }
 
 /* ---------------- cycles ---------------- */
@@ -490,7 +606,8 @@ function payload() {
 
 async function startRun() {
   notice($("runNote"), "", "err");
-  $("runBtn").disabled = true;
+  state.busy = true;
+  syncRunButtons();
 
   try {
     const res = await fetch("/api/run", {
@@ -501,7 +618,6 @@ async function startRun() {
     const data = await res.json();
     if (!res.ok) {
       notice($("runNote"), data.error || "Could not start the run.", "err");
-      $("runBtn").disabled = false;
       return;
     }
     notice($("runNote"), "Run " + data.id + " started with " + data.expected + " job(s).", "ok");
@@ -509,7 +625,9 @@ async function startRun() {
     startPolling();
   } catch (error) {
     notice($("runNote"), "Request failed: " + error.message, "err");
-    $("runBtn").disabled = false;
+  } finally {
+    state.busy = false;
+    syncRunButtons();
   }
 }
 
@@ -518,7 +636,10 @@ async function stopRun() {
   const res = await fetch("/api/run/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   const data = await res.json();
   if (res.ok) renderRun(data.run);
-  else notice($("runNote"), data.error || "Could not stop the run.", "err");
+  else {
+    notice($("runNote"), data.error || "Could not stop the run.", "err");
+    syncRunButtons();
+  }
 }
 
 function startPolling() {
@@ -539,17 +660,69 @@ async function pollRun() {
 }
 
 /* ---------------- run rendering ---------------- */
+function renderResults(run) {
+  const expected = (run.config && run.config.bomas) || [];
+  const seen = new Map((run.rows || []).map((row) => [row.boma, row]));
+  const items = expected.map((boma) => ({ boma, row: seen.get(boma) || null }));
+  (run.rows || []).forEach((row) => {
+    if (expected.indexOf(row.boma) === -1) items.push({ boma: row.boma, row });
+  });
+
+  const running = run.state === "running";
+  const ready = items.filter((item) => item.row && item.row.result === "DOWNLOAD_READY").length;
+  const failed = items.filter((item) => item.row && item.row.result !== "DOWNLOAD_READY").length;
+
+  $("cAll").textContent = items.length;
+  $("cReady").textContent = ready;
+  $("cFailed").textContent = failed;
+
+  const visible = items.filter((item) => {
+    if (state.resultFilter === "ready") return item.row && item.row.result === "DOWNLOAD_READY";
+    if (state.resultFilter === "failed") return item.row && item.row.result !== "DOWNLOAD_READY";
+    return true;
+  });
+
+  const body = $("resultRows");
+  if (!visible.length) {
+    const text = !items.length
+      ? "No run yet - start a test to see per-BOMA results."
+      : (items.length ? "Nothing matches this filter." : "No results recorded.");
+    body.innerHTML = '<tr><td colspan="5" class="empty-cell">' + text + "</td></tr>";
+    return;
+  }
+
+  body.innerHTML = visible.map((item) => {
+    if (!item.row) {
+      return '<tr class="pending"><td><b>' + esc(item.boma) + "</b></td><td>—</td>" +
+        '<td><span class="pill ' + (running ? "wait" : "idle") + '">' + (running ? "waiting" : "not run") + "</span></td>" +
+        '<td class="num">—</td><td class="num">—</td></tr>';
+    }
+    const row = item.row;
+    const ok = row.result === "DOWNLOAD_READY";
+    const klass = ok ? "ok" : (running ? "wait" : "bad");
+    const artifacts = row.report_file
+      ? '<div class="file-name">' + esc(row.report_file) + "</div>"
+      : "";
+    return "<tr><td><b>" + esc(row.boma) + "</b>" + artifacts + "</td>" +
+      "<td>" + esc(row.status || "—") + "</td>" +
+      '<td><span class="pill ' + klass + '">' + esc(row.result || "—") + "</span></td>" +
+      '<td class="num">' + (Number(row.submission_seconds || 0) * 1000).toFixed(0) + " ms</td>" +
+      '<td class="num">' + Number(row.completion_seconds || 0).toFixed(1) + " s</td></tr>";
+  }).join("");
+}
+
 function renderRun(run) {
   state.run = run;
   const running = run.state === "running";
 
   $("stateBadge").textContent = run.state;
   $("stateBadge").className = "badge " + run.state;
-  $("runId").textContent = run.id;
+  $("runId").textContent = run.id || "";
 
   const pct = run.expected ? Math.min(100, (run.done / run.expected) * 100) : 0;
   $("progress").style.width = pct + "%";
   $("progress").style.background = run.failed ? "var(--red)" : "var(--green)";
+  $("progressPct").textContent = Math.round(pct) + "%";
 
   $("kDone").textContent = run.done + " / " + run.expected;
   $("kReady").textContent = run.ready;
@@ -564,36 +737,21 @@ function renderRun(run) {
     "poll " + cfg.poll_interval + "s"
   ].join(" · ");
 
-  const body = $("resultRows");
-  if (!run.rows.length) {
-    body.innerHTML = '<tr><td colspan="5" class="muted" style="padding:18px;text-align:center">' +
-      (running ? "Waiting for the first result…" : "No results recorded.") + "</td></tr>";
-  } else {
-    body.innerHTML = run.rows.map((row) => {
-      const ready = row.result === "DOWNLOAD_READY";
-      const klass = ready ? "ok" : (running ? "wait" : "bad");
-      const artifacts = row.report_file
-        ? '<div class="muted" style="font-size:10.5px;margin-top:2px">' + esc(row.report_file) + "</div>"
-        : "";
-      return "<tr><td><b>" + esc(row.boma) + "</b>" + artifacts + "</td>" +
-        "<td>" + esc(row.status || "-") + "</td>" +
-        '<td><span class="pill ' + klass + '">' + esc(row.result || "-") + "</span></td>" +
-        '<td class="num">' + (Number(row.submission_seconds || 0) * 1000).toFixed(0) + " ms</td>" +
-        '<td class="num">' + Number(row.completion_seconds || 0).toFixed(1) + " s</td></tr>";
-    }).join("");
-  }
+  renderResults(run);
 
   const logLines = run.log || [];
-  $("runLog").style.display = logLines.length ? "" : "none";
+  $("logBox").style.display = logLines.length ? "" : "none";
+  $("logCount").textContent = logLines.length ? "· last " + logLines.length + " lines" : "";
   if (logLines.length) {
     $("runLog").textContent = logLines.join("\n");
     if (running) $("runLog").scrollTop = $("runLog").scrollHeight;
   }
+  if (run.state === "failed") $("logBox").open = true;
 
-  $("runBtn").disabled = running;
-  $("stopBtn").disabled = !running;
   $("downloadResults").style.display = run.done ? "" : "none";
   $("downloadResults").href = "/api/run/results.csv?id=" + encodeURIComponent(run.id);
+
+  syncRunButtons();
 
   if (running) startPolling();
   else {
@@ -645,6 +803,14 @@ function bindControls() {
     state.selectedCycles = new Set([Number(event.target.value)]);
     renderCycles();
     updatePreview();
+  });
+
+  $("resultFilter").querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.resultFilter = btn.dataset.filter;
+      $("resultFilter").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === btn));
+      if (state.run) renderResults(state.run);
+    });
   });
 
   ["loads", "ramp", "pollInterval", "maxWait", "supportType"].forEach((id) => {
