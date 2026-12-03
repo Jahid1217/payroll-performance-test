@@ -980,7 +980,7 @@ def build():
           f"states={states} counties={counties} payams={payams}")
     print(f"submit_ms p50={pct(submissions_ms, 50):.0f} p95={pct(submissions_ms, 95):.0f} "
           f"| completion p50={median(completions):.2f}s max={max(completions, default=0):.2f}s")
-    print(f"slope={slope:.3f}s/job r2={r2:.3f} marginal={marginal:.2f}s "
+    print(f"slope={slope:.3f}s/job r2={r2:.3f} "
           f"throughput={throughput:.3f} jobs/s window={run_seconds}s")
     return OUT_HTML
 
