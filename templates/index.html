@@ -348,6 +348,9 @@
       </div>
       <div class="actions" style="margin-top:10px">
         <a class="btn" href="#" id="downloadResults" style="display:none">Download results CSV</a>
+        <a class="btn" href="#" id="openReport" target="_blank" rel="noopener" style="display:none">Open QA report</a>
+        <a class="btn primary" href="#" id="downloadReport" style="display:none">Download report</a>
+        <span class="meta" id="reportNote"></span>
         <span class="meta" id="runScope"></span>
       </div>
       <details class="logbox" id="logBox" style="display:none">
@@ -751,9 +754,22 @@ function renderRun(run) {
   $("downloadResults").style.display = run.done ? "" : "none";
   $("downloadResults").href = "/api/run/results.csv?id=" + encodeURIComponent(run.id);
 
+  const report = run.report || {};
+  const reportReady = report.state === "ready" && !!report.url;
+  $("openReport").style.display = reportReady ? "" : "none";
+  $("downloadReport").style.display = reportReady ? "" : "none";
+  if (reportReady) {
+    $("openReport").href = report.url;
+    $("downloadReport").href = report.download_url;
+  }
+  $("reportNote").textContent =
+    report.state === "building" ? "Building QA report…" :
+    report.state === "failed" ? "Report failed: " + (report.error || "unknown error") : "";
+
   syncRunButtons();
 
-  if (running) startPolling();
+  // Keep polling until the auto-generated report is ready too.
+  if (running || report.state === "building") startPolling();
   else {
     stopPolling();
     if (run.state === "completed") notice($("runNote"), "Run finished: " + run.ready + " of " + run.expected + " job(s) download ready.", "ok");

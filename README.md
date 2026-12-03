@@ -84,7 +84,9 @@ Open <http://127.0.0.1:5000>. Flask caches templates, so after editing
    `COMPLETED`, `FAILED`, `STOPPED`), a progress bar, per-BOMA result rows
    (`DOWNLOAD_READY` / `FAILED` / `waiting`), an All / Ready / Failed filter and
    the tail of `run.log`. **Stop** terminates the Locust process; **Download
-   results** saves that run's rows as a standalone CSV.
+   results** saves that run's rows as a standalone CSV. When Locust exits, the
+   QA report is built automatically from that run's artifacts: **Open QA
+   report** shows it in a new tab and **Download report** saves it as HTML.
 
 **How "number of loads" maps to jobs:** the test runs
 `min(number of loads, number of selected BOMAs)` users — each user takes one
@@ -170,7 +172,9 @@ reports/runs/<run_id>/
   locust_failures.csv      # Locust failure breakdown
   locust_stats_history.csv # time series (users, throughput, latency)
   locust_exceptions.csv
-  results.csv              # created when you click "Download results"
+  results.csv              # this run's rows (written when the run ends)
+  report.html              # QA report, generated automatically
+  charts/                  # PNG copies of the report figures
 ```
 
 Every job also appends a row (tagged with `run_id`) to the shared
@@ -185,15 +189,26 @@ CLI runs leave `run_id` empty. Uploaded BOMA lists are kept in `uploads/`.
 
 ## 6. QA report
 
+Every web-UI run produces its own report automatically. As soon as the Locust
+process exits, `webapp.py` materialises the run's `results.csv` and renders
+`reports/runs/<run_id>/report.html` in a background thread — the run panel shows
+**Building QA report…**, then enables **Open QA report** and **Download report**.
+The report is self-contained (charts embedded as base64 PNGs, also written to the
+run's `charts/` folder) and describes only that run: its config, its BOMAs, its
+results.
+
+To rebuild a report by hand:
+
 ```bash
-python generate_qa_report.py
+python generate_qa_report.py reports/runs/<run_id>   # one run, from its directory
+python generate_qa_report.py                         # latest run in reports/
 ```
 
-Builds `reports/qa_report.html` — a self-contained HTML report (charts embedded
-as base64 PNGs, also written to `reports/charts/`) with pass/fail verdict, KPIs,
-results rolled up by state → county → payam, percentiles per endpoint,
-failures and findings. It reads the Locust CSVs in `reports/` plus
-`payroll_results.csv` for BOMA metadata, and describes the most recent run.
+The report contains a pass/fail verdict, KPIs (throughput, peak load, request
+mix, latency percentiles), results rolled up by state → county → payam, per-job
+outcome and artifact table, Locust failures, findings and methodology. Workload
+details (poll interval, ramp, payment cycles, support type, run ID) come from the
+run's `config.json`; BOMA grouping comes from the run's `bomas.csv`.
 
 ## 7. HTTP API
 
@@ -210,6 +225,7 @@ The UI is a thin client over these endpoints, so they can be scripted directly:
 | `GET` | `/api/run?id=<run_id>` | Poll run state, rows, log tail |
 | `POST` | `/api/run/stop` | `{"id": "<run_id>"}` (optional — defaults to the current run) |
 | `GET` | `/api/run/results.csv?id=<run_id>` | Download that run's results |
+| `GET` | `/api/run/report?id=<run_id>` | Open that run's QA report (`&download=1` to save it) |
 
 Example start request:
 

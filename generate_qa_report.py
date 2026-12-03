@@ -1,20 +1,26 @@
 """Build a self-contained QA report (HTML with embedded charts) from Locust artifacts.
 
 Every figure in the document is derived from the artifacts, and results are grouped
-state -> county -> payam using payroll_data.csv (the run's results only carry boma).
+state -> county -> payam using the BOMA metadata CSV (the run's results only carry boma).
 
-Inputs  : reports/payroll_results.csv, reports/payroll_stats_stats.csv,
-          reports/payroll_stats_failures.csv, reports/payroll_stats_stats_history.csv,
-          payroll_data.csv (boma metadata for grouping)
-Output  : reports/qa_report.html  (+ PNGs in reports/charts/)
+Two ways in:
+
+    python generate_qa_report.py                     # latest run in reports/
+    python generate_qa_report.py reports/runs/<id>   # one web-UI run directory
+
+Inputs  : payroll_results.csv (or a run's results.csv), the Locust stats/failures/
+          history CSVs, and a BOMA metadata CSV (payroll_data.csv or a run's bomas.csv)
+Output  : reports/qa_report.html (or <run_dir>/report.html), charts embedded as base64
 """
 
 import base64
 import csv
 import io
+import json
 import math
 import os
 import statistics
+import sys
 import time
 from datetime import datetime, timezone
 
@@ -25,11 +31,22 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 REPORTS = os.path.join(BASE, "reports")
+
+# Defaults describe the legacy single-directory layout. build() overrides every one
+# of them, so the same generator can report one web-UI run straight from its folder.
+RESULTS_CSV = os.path.join(REPORTS, "payroll_results.csv")
+STATS_CSV = os.path.join(REPORTS, "payroll_stats_stats.csv")
+FAILURES_CSV = os.path.join(REPORTS, "payroll_stats_failures.csv")
+HISTORY_CSV = os.path.join(REPORTS, "payroll_stats_stats_history.csv")
+BOMAS_CSV = os.path.join(BASE, "payroll_data.csv")
 CHARTS = os.path.join(REPORTS, "charts")
 OUT_HTML = os.path.join(REPORTS, "qa_report.html")
 
-POLL_INTERVAL = 5  # hardcoded in locustfile.py
+POLL_INTERVAL = 5  # overridden per run; the harness default is 5
 RAMP_PER_SECOND = 1  # locust -r value used for the run
+
+# Workload details of the run being reported, filled in by build().
+RUN_META = {}
 
 GREEN = "#1a7f37"
 RED = "#c62828"
@@ -58,9 +75,9 @@ def _rows(path):
     return out
 
 
-def load_boma_meta():
+def load_boma_meta(path=None):
     meta = {}
-    for row in _rows(os.path.join(BASE, "payroll_data.csv")):
+    for row in _rows(path or BOMAS_CSV):
         if row.get("boma"):
             meta[row["boma"].strip()] = row
     return meta
@@ -69,7 +86,7 @@ def load_boma_meta():
 def load_results():
     meta = load_boma_meta()
     out = []
-    for row in _rows(os.path.join(REPORTS, "payroll_results.csv")):
+    for row in _rows(RESULTS_CSV):
         if not row.get("boma"):
             continue
         row["submission_seconds"] = float(row.get("submission_seconds") or 0)
@@ -86,14 +103,14 @@ def load_results():
 
 def load_endpoint_stats():
     return [
-        row for row in _rows(os.path.join(REPORTS, "payroll_stats_stats.csv"))
+        row for row in _rows(STATS_CSV)
         if row.get("Type") in ("POST", "GET") and row.get("Name")
     ]
 
 
 def load_failures():
     out = []
-    for row in _rows(os.path.join(REPORTS, "payroll_stats_failures.csv")):
+    for row in _rows(FAILURES_CSV):
         try:
             if float(row.get("Occurrences") or 0) <= 0:
                 continue
@@ -105,7 +122,7 @@ def load_failures():
 
 def load_history():
     out = []
-    for row in _rows(os.path.join(REPORTS, "payroll_stats_stats_history.csv")):
+    for row in _rows(HISTORY_CSV):
         if row.get("Name") != "Aggregated":
             continue
         try:
@@ -125,6 +142,8 @@ def load_history():
 
 
 def target_host():
+    if RUN_META.get("host"):
+        return RUN_META["host"]
     try:
         from dotenv import dotenv_values
 
@@ -174,6 +193,16 @@ def linear_fit(xs, ys):
 
 def natural_key(text):
     return (len(text), text)
+
+
+def format_cycles(cycles):
+    """1,2,3 -> "1-3"; sparse selections stay explicit."""
+    cycles = sorted(int(c) for c in (cycles or []))
+    if not cycles:
+        return "none"
+    if len(cycles) > 1 and cycles == list(range(cycles[0], cycles[-1] + 1)):
+        return f"{cycles[0]}-{cycles[-1]}"
+    return ", ".join(str(c) for c in cycles)
 
 
 def human_seconds(value):
@@ -475,7 +504,54 @@ footer{max-width:1080px;margin:26px auto 0;padding:0 24px;font-size:12px;color:v
 """
 
 
-def build():
+def build(results_csv=None, stats_csv=None, failures_csv=None, history_csv=None,
+          bomas_csv=None, charts_dir=None, out_html=None, poll_interval=None,
+          ramp=None, host=None, run_id=None, cycles=None, support_type=None,
+          is_combined=None, max_wait=None, expected=None):
+    """Render the report.
+
+    Every input path and workload detail can be overridden, which is how the web UI
+    reports a single run from its own directory. Called with no arguments it keeps
+    the original behaviour: report the latest run found in reports/.
+    """
+    global RESULTS_CSV, STATS_CSV, FAILURES_CSV, HISTORY_CSV, BOMAS_CSV
+    global CHARTS, OUT_HTML, POLL_INTERVAL, RAMP_PER_SECOND, RUN_META
+
+    if results_csv:
+        RESULTS_CSV = str(results_csv)
+    if stats_csv:
+        STATS_CSV = str(stats_csv)
+    if failures_csv:
+        FAILURES_CSV = str(failures_csv)
+    if history_csv:
+        HISTORY_CSV = str(history_csv)
+    if bomas_csv:
+        BOMAS_CSV = str(bomas_csv)
+    if charts_dir:
+        CHARTS = str(charts_dir)
+    if out_html:
+        OUT_HTML = str(out_html)
+    if poll_interval is not None:
+        POLL_INTERVAL = float(poll_interval)
+    if ramp is not None:
+        RAMP_PER_SECOND = float(ramp)
+
+    RUN_META = {
+        "run_id": run_id or "",
+        "host": host or "",
+        "cycles": list(cycles or []),
+        "support_type": support_type or "ALL",
+        "is_combined": True if is_combined is None else bool(is_combined),
+        "max_wait": float(max_wait) if max_wait is not None else 3600.0,
+        "expected": int(expected) if expected else 0,
+    }
+
+    poll_seconds = f"{POLL_INTERVAL:g}"
+    max_wait_text = f"{RUN_META['max_wait']:g}"
+    cycle_text = format_cycles(RUN_META["cycles"])
+    support_type_text = RUN_META["support_type"]
+    combined_text = "true" if RUN_META["is_combined"] else "false"
+
     all_rows = load_results()
     stats = load_endpoint_stats()
     failures = load_failures()
@@ -488,18 +564,25 @@ def build():
     get_stat = next((s for s in stats if s.get("Type") == "GET"), {})
     agg_stat = next((s for s in stats if s.get("Name") == "Aggregated"), {})
 
-    # payroll_results.csv appends across runs, while the --csv statistics files are
-    # overwritten per run. One run contributes exactly one row per POST submission,
-    # so the POST request count identifies the latest run inside the results file.
-    try:
-        latest_run_size = int(float(post_stat.get("Request Count") or 0))
-    except ValueError:
-        latest_run_size = 0
-    if not 0 < latest_run_size <= len(all_rows):
-        latest_run_size = len(all_rows)
+    if run_id:
+        # A run directory holds exactly one run, so nothing needs slicing.
+        rows = [r for r in all_rows if r.get("run_id") == run_id]
+        if not rows:
+            raise SystemExit(f"No result rows recorded for run {run_id}.")
+        runs_recorded = 1
+    else:
+        # payroll_results.csv appends across runs, while the --csv statistics files
+        # are overwritten per run. One run contributes exactly one row per POST
+        # submission, so the POST request count identifies the latest run inside it.
+        try:
+            latest_run_size = int(float(post_stat.get("Request Count") or 0))
+        except ValueError:
+            latest_run_size = 0
+        if not 0 < latest_run_size <= len(all_rows):
+            latest_run_size = len(all_rows)
 
-    rows = all_rows[-latest_run_size:]
-    runs_recorded = round(len(all_rows) / latest_run_size) if latest_run_size else 1
+        rows = all_rows[-latest_run_size:]
+        runs_recorded = round(len(all_rows) / latest_run_size) if latest_run_size else 1
 
     total = len(rows)
     ok_rows = [r for r in rows if r["ok"]]
@@ -520,6 +603,7 @@ def build():
     states = len(grouped)
     counties = len({(s, c) for s, cs in grouped.items() for c in cs})
     payams = len(groups_flat)
+    selected_total = len(load_boma_meta())
 
     peak_users = max((h["users"] for h in history), default=0)
     peak_rps = max((h["rps"] for h in history), default=0.0)
@@ -528,6 +612,8 @@ def build():
     total_requests = int(float(agg_stat.get("Request Count") or 0)) or (
         history[-1]["total"] if history else total
     )
+    polls = int(float(get_stat.get("Request Count") or 0))
+    poll_share = (polls / total_requests * 100) if total_requests else 0.0
 
     ordered_ok = sorted(ok_rows, key=lambda r: r["completion_seconds"])
     slope, intercept, r2 = linear_fit(
@@ -571,13 +657,17 @@ def build():
     html.append(f"<div>Executed <b>"
                 f"{datetime.fromtimestamp(first_ts, tz=timezone.utc).strftime('%d %b %Y %H:%M UTC')}"
                 f"</b></div>")
-    html.append(f"<div>Load <b>{peak_users} users</b> @ {RAMP_PER_SECOND}/s ramp &middot; "
-                f"headless</div>")
+    html.append(f"<div>Load <b>{peak_users} users</b> @ {RAMP_PER_SECOND:g}/s ramp &middot; "
+                f"{cycle_text} cycle(s) &middot; supportType {support_type_text}</div>")
     html.append(f"<div>Scope <b>{states} state(s) &middot; {counties} counties &middot; "
                 f"{payams} payams &middot; {total} BOMAs</b></div>")
-    html.append(f"<div>Source <b>latest of {runs_recorded} recorded run(s)</b> &middot; "
-                f"this {total}-job batch of {len(all_rows)} rows in "
-                f"<code>payroll_results.csv</code></div>")
+    if run_id:
+        html.append(f"<div>Source <b>run <code>{run_id}</code></b> &middot; "
+                    f"{total} job(s) from {selected_total} selected BOMA(s)</div>")
+    else:
+        html.append(f"<div>Source <b>latest of {runs_recorded} recorded run(s)</b> &middot; "
+                    f"this {total}-job batch of {len(all_rows)} rows in "
+                    f"<code>payroll_results.csv</code></div>")
     html.append(f"<div>Report generated <b>"
                 f"{datetime.now(tz=timezone.utc).strftime('%d %b %Y %H:%M UTC')}</b></div>")
     html.append("</div></header><main>")
@@ -614,8 +704,9 @@ def build():
         ("Completion p50", f"{median(completions):,.1f} s", "submit &rarr; files ready", ""),
         ("Completion max", f"{max(completions, default=0):,.1f} s", "last job in batch", ""),
         ("Batch throughput", f"{throughput:.2f} jobs/s",
-         f"{len(ok_rows)} jobs in {human_seconds(batch_seconds)}", ""),
+                             f"{len(ok_rows)} jobs in {human_seconds(batch_seconds)}", ""),
         ("Peak load", f"{peak_users} users", f"{peak_rps:.1f} req/s peak", ""),
+        ("Requests", f"{total_requests:,}", f"{poll_share:.0f}% status polls", ""),
     ]
     for label, value, note, klass in kpis:
         html.append(f"<div class='kpi {klass}'><div class='label'>{label}</div>"
@@ -625,7 +716,8 @@ def build():
     # grouped summary
     html.append("<section><h2><span class='n'>01</span>Results by group</h2>"
                 "<p class='lede'>Every job rolled up to its payam, then county and state, using the "
-                "boma metadata in <code>payroll_data.csv</code>. Times are measured at the client; "
+                f"boma metadata in <code>{os.path.basename(BOMAS_CSV)}</code>. Times are measured "
+                "at the client; "
                 "completion includes the harness poll interval.</p>")
     html.append("<table><thead><tr><th>State</th><th>County</th><th>Payam</th>"
                 "<th class='num'>Jobs</th><th class='num'>Ready</th><th class='num'>Failed</th>"
@@ -672,7 +764,7 @@ def build():
     )
     html.append("</tbody></table><p class='lede' style='margin:10px 0 0'>Times in milliseconds for "
                 "submission, seconds for completion. Completion is measured from submit to the poll "
-                f"that first saw a file, so it carries up to {POLL_INTERVAL}&nbsp;s of poll delay and "
+                f"that first saw a file, so it carries up to {poll_seconds}&nbsp;s of poll delay and "
                 "reflects queue position in the batch.</p></section>")
 
     # coverage chart
@@ -752,7 +844,7 @@ def build():
     if images["timeline"]:
         html.append("<section><h2><span class='n'>05</span>Execution timeline</h2>"
                     "<p class='lede'>Users ramp at "
-                    f"{RAMP_PER_SECOND}/s to {peak_users}, each holds one job, and the queue drains "
+                    f"{RAMP_PER_SECOND:g}/s to {peak_users}, each holds one job, and the queue drains "
                     f"over {human_seconds(run_seconds)}. No new work is created once the initial "
                     "queue empties.</p>")
         html.append(f"<figure><img alt='Ramp, polling volume and drain' src='{images['timeline']}'>"
@@ -856,23 +948,25 @@ def build():
             "worker parallelism if wall-clock time matters.</li>"
         )
 
-    html.append(
-        "<li><span class='sev med'>Medium</span><b>Completion time carries a "
-        f"{POLL_INTERVAL}&nbsp;s poll floor.</b> The harness sleeps {POLL_INTERVAL}&nbsp;s between "
-        f"status checks, so the first job, reported at {min(completions):,.1f}&nbsp;s, may have "
-        f"been ready up to {POLL_INTERVAL}&nbsp;s earlier. On a {human_seconds(batch_seconds)} "
-        "batch the floor is minor, but on small batches it dominates: an eight-job run would read "
-        "~5&nbsp;s slower than reality. Any published end-to-end figure must state the poll "
-        "interval.</li>"
-    )
+    if completions:
+        html.append(
+            "<li><span class='sev med'>Medium</span><b>Completion time carries a "
+            f"{poll_seconds}&nbsp;s poll floor.</b> The harness sleeps {poll_seconds}&nbsp;s "
+            f"between status checks, so the first job, reported at "
+            f"{min(completions):,.1f}&nbsp;s, may have been ready up to {poll_seconds}&nbsp;s "
+            f"earlier. On a {human_seconds(batch_seconds)} batch the floor is minor, but on "
+            f"small batches it dominates: a one-job run reads ~{poll_seconds}&nbsp;s slower than "
+            "reality. Any published end-to-end figure must state the poll interval.</li>"
+        )
 
-    html.append(
-        f"<li><span class='sev med'>Medium</span><b>Polling dominates request volume.</b> "
-        f"{int(float(get_stat.get('Request Count') or 0)):,} status polls were issued for "
-        f"{total} jobs ({polls_per_job:.0f} per job), {int(float(get_stat.get('Request Count') or 0)) / total_requests * 100:.0f}% "
-        "of all traffic. That is harness cost rather than server load, but it inflates the "
-        "aggregated request count; compare endpoints separately when quoting throughput.</li>"
-    )
+    if total_requests:
+        html.append(
+            "<li><span class='sev med'>Medium</span><b>Polling dominates request volume.</b> "
+            f"{polls:,} status polls were issued for {total} jobs "
+            f"({polls_per_job:.0f} per job), {poll_share:.0f}% of all traffic. That is harness "
+            "cost rather than server load, but it inflates the aggregated request count; "
+            "compare endpoints separately when quoting throughput.</li>"
+        )
 
     html.append(
         "<li><span class='sev med'>Medium</span><b><code>queue_wait_seconds</code> is never "
@@ -881,12 +975,13 @@ def build():
         "from the API response or drop it to avoid implying data that is not captured.</li>"
     )
 
-    html.append(
-        "<li><span class='sev med'>Medium</span><b><code>POLL_INTERVAL</code> and "
-        "<code>MAX_WAIT_SECONDS</code> are hardcoded in <code>locustfile.py</code>.</b> "
-        "Setting them in <code>.env</code> has no effect, so latency-oriented runs cannot lower "
-        f"the {POLL_INTERVAL}&nbsp;s floor without editing the script.</li>"
-    )
+    if selected_total > total:
+        html.append(
+            "<li><span class='sev info'>Info</span><b>Partial coverage: "
+            f"{total} of {selected_total} selected BOMAs were dispatched.</b> Each Locust user "
+            "runs exactly one BOMA, so the number of loads caps how many BOMAs are exercised. "
+            "Raise it to at least the selection size for full coverage.</li>"
+        )
 
     html.append(
         "<li><span class='sev info'>Info</span><b>Submission latency has a burst tail.</b> "
@@ -922,7 +1017,7 @@ def build():
                 "<ol style='margin:0;padding-left:18px;font-size:13.5px'>"
                 f"<li>Read <code>POLL_INTERVAL</code> and <code>MAX_WAIT_SECONDS</code> from "
                 f"<code>.env</code>; re-measure with a 1&nbsp;s interval to remove most of the "
-                f"{POLL_INTERVAL}&nbsp;s floor.</li>"
+                f"{poll_seconds}&nbsp;s floor.</li>"
                 "<li>Capture <code>queue_wait_seconds</code> and the API-reported processing "
                 "duration so generation can be separated from queueing.</li>"
                 "<li>Make jobs repeatable (loop the queue) and hold <code>-u 20 -r 5</code> for "
@@ -938,15 +1033,18 @@ def build():
     html.append("<section><h2><span class='n'>10</span>Methodology</h2><table><tbody>")
     method = [
         ("Tool", "Locust, headless, one <code>PayrollLoadTest</code> user per job"),
-        ("Workload", f"{total} BOMA jobs loaded from <code>payroll_data.csv</code>"),
+        ("Workload", f"{total} BOMA jobs loaded from "
+                     f"<code>{os.path.basename(BOMAS_CSV)}</code>"
+                     + (f" ({selected_total} BOMAs selected)" if selected_total > total else "")),
         ("Grouping", f"{states} state(s) &rarr; {counties} counties &rarr; {payams} payams, "
                      "joined on boma"),
-        ("Ramp", f"{RAMP_PER_SECOND} user/s up to {peak_users} users; each user submits once, "
+        ("Ramp", f"{RAMP_PER_SECOND:g} user/s up to {peak_users} users; each user submits once, "
                  "polls, then stops"),
-        ("Submit", "<code>POST /api/payroll/getPayroll</code> with paymentCycles 1-15, "
-                   "supportType ALL, isCombined true, unique client requestId"),
+        ("Submit", "<code>POST /api/payroll/getPayroll</code> with paymentCycles "
+                   f"{cycle_text}, supportType {support_type_text}, isCombined "
+                   f"{combined_text}, unique client requestId"),
         ("Poll", "<code>GET /api/payroll/getPayrollGenerationRequests</code> filtered by exact "
-                 f"server requestId, every {POLL_INTERVAL}&nbsp;s, max wait 3600&nbsp;s"),
+                 f"server requestId, every {poll_seconds}&nbsp;s, max wait {max_wait_text}&nbsp;s"),
         ("Success", "HTTP 200/201/202 with server requestId, then status SUCCESS plus a report or "
                     "bin filename"),
         ("Failure", "non-2xx on submit, missing requestId, status in FAILED/ERROR/REJECTED, "
@@ -965,12 +1063,14 @@ def build():
     html.append("</tbody></table></section>")
 
     html.append("</main>")
-    html.append(f"<footer>Generated by <code>generate_qa_report.py</code> from Locust artifacts in "
-                f"<code>reports/</code>. Charts: {len([i for i in images.values() if i])} embedded "
-                f"figures. Timestamps in this report are UTC.</footer>")
+    html.append(f"<footer>Generated by <code>generate_qa_report.py</code> from the Locust "
+                f"artifacts of this run ({len([i for i in images.values() if i])} embedded "
+                f"figures). Timestamps in this report are UTC.</footer>")
     html.append("</body></html>")
 
-    os.makedirs(REPORTS, exist_ok=True)
+    out_dir = os.path.dirname(OUT_HTML)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
     with open(OUT_HTML, "w", encoding="utf-8") as handle:
         handle.write("\n".join(html))
 
@@ -985,5 +1085,44 @@ def build():
     return OUT_HTML
 
 
+def build_run_directory(run_dir):
+    """Report one web-UI run directory (config.json + Locust CSVs + results.csv)."""
+    run_dir = os.path.abspath(run_dir)
+    config = {}
+    config_path = os.path.join(run_dir, "config.json")
+    if os.path.exists(config_path):
+        with open(config_path, encoding="utf-8") as handle:
+            config = json.load(handle)
+
+    def pick(name):
+        path = os.path.join(run_dir, name)
+        return path if os.path.exists(path) else None
+
+    bomas = config.get("bomas") or []
+    expected = min(config.get("loads") or 0, len(bomas)) or None
+
+    return build(
+        results_csv=pick("results.csv") or os.path.join(REPORTS, "payroll_results.csv"),
+        stats_csv=pick("locust_stats.csv"),
+        failures_csv=pick("locust_failures.csv"),
+        history_csv=pick("locust_stats_history.csv"),
+        bomas_csv=pick("bomas.csv"),
+        charts_dir=os.path.join(run_dir, "charts"),
+        out_html=os.path.join(run_dir, "report.html"),
+        poll_interval=config.get("poll_interval"),
+        ramp=config.get("ramp"),
+        host=config.get("host"),
+        run_id=config.get("run_id") or os.path.basename(run_dir),
+        cycles=config.get("cycles"),
+        support_type=config.get("support_type"),
+        is_combined=config.get("is_combined"),
+        max_wait=config.get("max_wait"),
+        expected=expected,
+    )
+
+
 if __name__ == "__main__":
-    build()
+    if len(sys.argv) > 1:
+        build_run_directory(sys.argv[1])
+    else:
+        build()

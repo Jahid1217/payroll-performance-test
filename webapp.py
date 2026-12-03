@@ -33,6 +33,7 @@ UPLOAD_DIR = BASE / "uploads"
 RUNS_DIR = BASE / "reports" / "runs"
 RESULTS_CSV = BASE / "reports" / "payroll_results.csv"
 LOG_NAME = "run.log"
+REPORT_NAME = "report.html"
 
 REQUIRED_COLUMNS = ("state", "county", "payam", "boma", "payrollType")
 CYCLE_CHOICES = list(range(1, 16))
@@ -185,6 +186,15 @@ def snapshot(run_id):
             "bomas": str(run["dir"] / "bomas.csv"),
             "results": str(run["dir"] / "results.csv"),
         },
+        "report": {
+            "state": run.get("report_state", "idle"),
+            "error": run.get("report_error"),
+            "url": f"/api/run/report?id={run_id}" if run.get("report_path") else None,
+            "download_url": (
+                f"/api/run/report?id={run_id}&download=1"
+                if run.get("report_path") else None
+            ),
+        },
     }
 
 
@@ -222,6 +232,39 @@ def write_run_results(run):
         for row in rows:
             writer.writerow({field: row.get(field, "") for field in fieldnames})
     return path
+
+
+def generate_report(run_id):
+    """Build the per-run QA report once Locust has written its CSVs."""
+    run = _runs.get(run_id)
+    if not run or run.get("report_state") in ("building", "ready"):
+        return
+
+    run["report_state"] = "building"
+    try:
+        import generate_qa_report as qa
+
+        write_run_results(run)
+        path = qa.build_run_directory(run["dir"])
+        run["report_path"] = Path(path)
+        run["report_state"] = "ready"
+    except (Exception, SystemExit) as error:
+        detail = str(error).strip()
+        run["report_error"] = (
+            f"{error.__class__.__name__}: {detail}" if detail else error.__class__.__name__
+        )
+        run["report_state"] = "failed"
+
+
+def watch_run(run_id):
+    """Settle the run's final state, then generate its report."""
+    run = _runs.get(run_id)
+    if not run:
+        return
+
+    run["process"].wait()
+    snapshot(run_id)
+    generate_report(run_id)
 
 
 def clean_name(text):
@@ -546,8 +589,14 @@ def api_start_run():
         "done": 0,
         "last_change": time.time(),
         "exit_code": None,
+        "report_state": "idle",
+        "report_path": None,
+        "report_error": None,
     }
     _current_run_id = run_id
+
+    # Build report.html for this run as soon as Locust exits.
+    threading.Thread(target=watch_run, args=(run_id,), daemon=True).start()
 
     return jsonify({"id": run_id, "expected": expected, "run": snapshot(run_id)})
 
@@ -587,6 +636,25 @@ def api_run_results():
         mimetype="text/csv",
         as_attachment=True,
         download_name=f"payroll_results_{run_id}.csv",
+    )
+
+
+@app.get("/api/run/report")
+def api_run_report():
+    run_id = request.args.get("id") or _current_run_id
+    run = _runs.get(run_id) if run_id else None
+    if not run:
+        return jsonify({"error": "Run not found."}), 404
+
+    path = run.get("report_path")
+    if not path or not Path(path).exists():
+        return jsonify({"error": "The report for this run is not ready yet."}), 409
+
+    return send_file(
+        path,
+        mimetype="text/html",
+        as_attachment=request.args.get("download") in ("1", "true", "yes"),
+        download_name=f"payroll_report_{run_id}.html",
     )
 
 
